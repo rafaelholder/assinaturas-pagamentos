@@ -272,10 +272,15 @@ export const idempotencia = pgTable(
   ],
 );
 
+// Fila de e-mails (outbox). Cada linha pertence a um cliente: a exclusão de conta anonimiza as
+// linhas dele, e o job de retenção apaga as antigas (docs/seguranca.md, LGPD).
 export const emailSaida = pgTable(
   'email_saida',
   {
     id: id(),
+    clienteId: uuid()
+      .notNull()
+      .references(() => cliente.id),
     para: text().notNull(),
     assunto: text().notNull(),
     texto: text().notNull(),
@@ -290,6 +295,14 @@ export const emailSaida = pgTable(
     index('email_saida_fila')
       .on(t.disponivelEm)
       .where(sql`${t.estado} in ('PENDENTE', 'ENVIANDO')`),
+    index('email_saida_do_cliente').on(t.clienteId),
+    // Retenção: o job procura enviados pela data de envio e erros pela data de criação.
+    index('email_saida_retencao_enviados')
+      .on(t.enviadoEm)
+      .where(sql`${t.estado} = 'ENVIADO'`),
+    index('email_saida_retencao_erros')
+      .on(t.criadoEm)
+      .where(sql`${t.estado} = 'ERRO'`),
     check('email_saida_estado_valido', sql`${t.estado} in ('PENDENTE', 'ENVIANDO', 'ENVIADO', 'ERRO')`),
   ],
 );

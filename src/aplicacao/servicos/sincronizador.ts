@@ -115,7 +115,7 @@ export async function registrarMudanca(
   if (!mensagem) return;
   const cliente = await r.clientes.porId(depois.clienteId);
   if (!cliente || cliente.anonimizadoEm) return;
-  await r.emails.enfileirar({ para: cliente.email, ...mensagem(cliente.nome) });
+  await r.emails.enfileirar({ clienteId: cliente.id, para: cliente.email, ...mensagem(cliente.nome) });
 }
 
 function mensagemDaTransicao(antes: Assinatura, depois: Assinatura): ((nome: string) => Mensagem) | null {

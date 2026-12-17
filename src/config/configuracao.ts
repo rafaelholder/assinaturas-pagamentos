@@ -11,6 +11,9 @@ const esquema = z.object({
 
   DB_URL: z.string().startsWith('postgres'),
   DB_MAX_CONEXOES: z.coerce.number().int().min(1).max(100).default(10),
+  /** Só o worker usa: papel pagamentos_retencao (lê e apaga a fila de e-mails, nada mais). */
+  DB_URL_RETENCAO: z.string().startsWith('postgres').optional(),
+  RETENCAO_INTERVALO_MIN: z.coerce.number().int().min(1).default(1440),
 
   OIDC_EMISSOR: z.url(),
   OIDC_JWKS_URL: z.url(),

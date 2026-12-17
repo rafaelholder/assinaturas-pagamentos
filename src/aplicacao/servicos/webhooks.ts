@@ -149,6 +149,7 @@ export class ServicoDeWebhooks {
       const { novo } = await r.pagamentos.registrar({ faturaId: salva.id, ...pagamento });
       if (novo && cliente && !cliente.anonimizadoEm) {
         await r.emails.enfileirar({
+          clienteId: cliente.id,
           para: cliente.email,
           ...mensagens.pagamentoConfirmado(cliente.nome, pagamento.valorCentavos, preco?.plano.nome ?? ''),
         });
@@ -156,6 +157,7 @@ export class ServicoDeWebhooks {
     }
     if (falhou && cliente && !cliente.anonimizadoEm) {
       await r.emails.enfileirar({
+        clienteId: cliente.id,
         para: cliente.email,
         ...mensagens.pagamentoFalhou(
           cliente.nome,

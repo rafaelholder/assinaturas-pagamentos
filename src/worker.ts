@@ -5,6 +5,10 @@ import { Logger, LoggerModule } from 'nestjs-pino';
 import type pg from 'pg';
 import { ServicoDeCarencia, ServicoDeConciliacao, ServicoDeEmails } from './aplicacao/servicos/jobs.js';
 import { ServicoDeReembolsos } from './aplicacao/servicos/reembolsos.js';
+import { ServicoDeRetencao } from './aplicacao/servicos/retencao.js';
+import type { Relogio } from './aplicacao/portas.js';
+import { criarBanco, criarPool } from './adaptadores/persistencia/banco.js';
+import { RetencaoPg } from './adaptadores/persistencia/retencao.js';
 import { ServicoDeWebhooks } from './aplicacao/servicos/webhooks.js';
 import { Agendador } from './adaptadores/jobs/agendador.js';
 import { configuracaoDeLogs } from './adaptadores/logs.js';
@@ -23,6 +27,9 @@ class WorkerModule {
 }
 
 const config = carregarConfiguracao();
+if (!config.DB_URL_RETENCAO) {
+  throw new Error('O worker precisa de DB_URL_RETENCAO (papel pagamentos_retencao) para o job de retenção.');
+}
 const contexto = await NestFactory.createApplicationContext(WorkerModule.com(config), { bufferLogs: true });
 const log = contexto.get(Logger);
 contexto.useLogger(log);
@@ -32,6 +39,12 @@ const emails = contexto.get(ServicoDeEmails);
 const carencia = contexto.get(ServicoDeCarencia);
 const conciliacao = contexto.get(ServicoDeConciliacao);
 const reembolsos = contexto.get(ServicoDeReembolsos);
+// Pool próprio, pequeno, com o papel que só apaga a fila de e-mails.
+const poolDeRetencao = criarPool({ url: config.DB_URL_RETENCAO, maximoDeConexoes: 2 });
+const retencao = new ServicoDeRetencao(
+  new RetencaoPg(criarBanco(poolDeRetencao)),
+  contexto.get<Relogio>(T.RELOGIO),
+);
 
 const agendador = new Agendador(log);
 agendador.iniciar([
@@ -56,6 +69,12 @@ agendador.iniciar([
     },
     intervaloMs: config.CONCILIACAO_INTERVALO_MIN * 60_000,
   },
+  // Enquanto apaga lotes cheios, repete logo; quando acaba, espera o intervalo (1 dia por padrão).
+  {
+    nome: 'retencao',
+    executar: () => retencao.apagarLote(),
+    intervaloMs: config.RETENCAO_INTERVALO_MIN * 60_000,
+  },
 ]);
 const saude = servidorDeSaude(contexto.get<pg.Pool>(T.POOL), config.PORTA_GESTAO);
 log.log('worker no ar');
@@ -65,6 +84,7 @@ for (const sinal of ['SIGTERM', 'SIGINT'] as const) {
     void (async () => {
       await agendador.encerrar();
       saude.close();
+      await poolDeRetencao.end();
       await contexto.close();
       process.exit(0);
     })();

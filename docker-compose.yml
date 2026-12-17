@@ -56,6 +56,7 @@ services:
       # Lidas pelo 00-papeis.sh na primeira inicialização do volume.
       DB_OWNER_PASSWORD: ${DB_OWNER_PASSWORD:?faltou DB_OWNER_PASSWORD no .env}
       DB_APP_PASSWORD: ${DB_APP_PASSWORD:?faltou DB_APP_PASSWORD no .env}
+      DB_RETENCAO_PASSWORD: ${DB_RETENCAO_PASSWORD:?faltou DB_RETENCAO_PASSWORD no .env}
     volumes:
       - dados-postgres:/var/lib/postgresql
       - ./docker/postgres/00-papeis.sh:/docker-entrypoint-initdb.d/00-papeis.sh:ro
@@ -166,6 +167,8 @@ services:
     command: ['node', 'dist/worker.js']
     environment:
       <<: *ambiente-da-aplicacao
+      # Só o worker recebe o papel de retenção (lê e apaga a fila de e-mails, nada mais).
+      DB_URL_RETENCAO: postgres://pagamentos_retencao:${DB_RETENCAO_PASSWORD}@postgres:5432/pagamentos
     healthcheck: *saude-node
     depends_on:
       app:

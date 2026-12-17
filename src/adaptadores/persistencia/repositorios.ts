@@ -23,6 +23,7 @@ import type {
   TipoDeEvento,
 } from '../../aplicacao/portas.js';
 import * as s from './schema.js';
+import { destinatarioAnonimo } from '../../dominio/retencao.js';
 
 export type Banco = NodePgDatabase<typeof s>;
 export type Transacao = Parameters<Parameters<Banco['transaction']>[0]>[0];
@@ -136,7 +137,7 @@ export function repositoriosDa(tx: Transacao): Repositorios {
           .update(s.cliente)
           .set({
             nome: 'Cliente anonimizado',
-            email: `anonimizado+${id}@invalido.test`,
+            email: destinatarioAnonimo(id),
             // Novo login com a mesma conta cria outro cliente, sem religar ao histórico.
             sujeito: `anonimizado:${id}`,
             anonimizadoEm: agora,
@@ -559,6 +560,20 @@ export function repositoriosDa(tx: Transacao): Repositorios {
     emails: {
       async enfileirar(m) {
         await tx.insert(s.emailSaida).values(m);
+      },
+      async anonimizarDoCliente(clienteId, destinatario, texto) {
+        const linhas = await tx
+          .update(s.emailSaida)
+          .set({
+            para: destinatario,
+            texto,
+            // Aviso ainda não enviado não sai mais: o destinatário pediu a exclusão.
+            estado: sql`case when ${s.emailSaida.estado} in ('PENDENTE', 'ENVIANDO') then 'ERRO' else ${s.emailSaida.estado} end`,
+            erro: sql`case when ${s.emailSaida.estado} in ('PENDENTE', 'ENVIANDO') then 'Conta excluída antes do envio' else ${s.emailSaida.erro} end`,
+          })
+          .where(eq(s.emailSaida.clienteId, clienteId))
+          .returning({ id: s.emailSaida.id });
+        return linhas.length;
       },
       async reivindicar(agora, prazoAte): Promise<EmailPendente | null> {
         const proximo = tx

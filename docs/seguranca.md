@@ -61,9 +61,18 @@ PCI DSS 4.0 e LGPD.
   um trial por pessoa continua valendo depois que a conta é excluída.
 - **Logs:** o pino remove e-mail, `authorization`, `stripe-signature`, `idempotency-key` e
   cookies, não registra o corpo das requisições e grava a URL sem a query string.
-- **Eliminação (`DELETE /me`):** com assinatura encerrada, nome e e-mail viram valores anônimos e
-  a ação é auditada. Faturas, pagamentos e auditoria ficam, porque comprovam cobrança e têm
-  guarda fiscal; eles se ligam a um cliente sem identificação.
+- **Eliminação (`DELETE /me`):** com assinatura encerrada, nome e e-mail viram valores anônimos
+  no cadastro **e nos avisos guardados na fila de e-mails** (cada linha de `email_saida` pertence
+  a um cliente); os avisos que ainda não tinham saído viram `ERRO` e não são mais enviados. Tudo
+  na mesma transação, e a ação é auditada. Faturas, pagamentos e auditoria ficam, porque
+  comprovam cobrança e têm guarda fiscal; eles se ligam a um cliente sem identificação. O teste
+  varre todas as colunas de texto e JSON do schema (lidas do catálogo, então tabelas novas entram
+  sozinhas) atrás do e-mail e do nome do cliente excluído.
+- **Retenção (RN-12):** o texto de um aviso não tem finalidade depois do envio. Um job diário do
+  worker apaga, em lotes, os e-mails enviados há mais de 30 dias e os com erro há mais de 90. Ele
+  conecta com um papel próprio, `pagamentos_retencao`, que só lê e apaga `email_saida`; a API e o
+  resto do worker continuam sem `DELETE` em lugar nenhum. Atenção: os prazos são uma decisão de
+  projeto registrada aqui, não uma exigência legal conferida.
 - **Limitação conhecida:** o cliente correspondente no Stripe (`cus_...`) mantém nome e e-mail.
   Atenção: num ambiente real, a eliminação também precisa atualizar ou apagar o cliente no
   gateway (chamada `customers.del` ou `customers.update`), o que fica como trabalho futuro.

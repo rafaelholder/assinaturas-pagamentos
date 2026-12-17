@@ -8,6 +8,7 @@ export const IMAGEM_POSTGRES =
   'postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71';
 export const SENHA_OWNER = 'senha-owner-de-teste';
 export const SENHA_APP = 'senha-app-de-teste';
+export const SENHA_RETENCAO = 'senha-retencao-de-teste';
 
 declare module 'vitest' {
   export interface ProvidedContext {
@@ -35,6 +36,7 @@ export default async function ({ provide }: TestProject) {
   const sql = readFileSync('docker/postgres/papeis.sql', 'utf8')
     .replaceAll(":'senha_owner'", `'${SENHA_OWNER}'`)
     .replaceAll(":'senha_app'", `'${SENHA_APP}'`)
+    .replaceAll(":'senha_retencao'", `'${SENHA_RETENCAO}'`)
     .replaceAll(':"banco"', '"modelo"');
   const admin = new pg.Client({
     host,

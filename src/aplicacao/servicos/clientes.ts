@@ -1,3 +1,4 @@
+import { destinatarioAnonimo, TEXTO_REMOVIDO } from '../../dominio/retencao.js';
 import { conflito, invalido } from '../erros.js';
 import type { Cliente, Principal } from '../modelos.js';
 import type { Relogio, Repositorios, UnidadeDeTrabalho } from '../portas.js';
@@ -44,6 +45,8 @@ export class ServicoDeClientes {
         await r.trials.liberar(vigente.id);
       }
       await r.clientes.anonimizar(cliente.id, this.relogio.agora());
+      // Os avisos guardados também levam e-mail e nome: saem na mesma transação.
+      await r.emails.anonimizarDoCliente(cliente.id, destinatarioAnonimo(cliente.id), TEXTO_REMOVIDO);
       await r.auditoria.registrar({
         ator: principal.sujeito,
         acao: 'CLIENTE_ANONIMIZADO',

@@ -275,10 +275,23 @@ export interface EmailPendente {
 }
 
 export interface RepositorioDeEmails {
-  enfileirar(mensagem: { para: string; assunto: string; texto: string }): Promise<void>;
+  enfileirar(mensagem: { clienteId: string; para: string; assunto: string; texto: string }): Promise<void>;
+  /**
+   * Exclusão de conta: troca destinatário e texto de todos os e-mails do cliente por valores
+   * anônimos; os que ainda não saíram viram ERRO e não são mais enviados.
+   */
+  anonimizarDoCliente(clienteId: string, destinatario: string, texto: string): Promise<number>;
   reivindicar(agora: Date, prazoAte: Date): Promise<EmailPendente | null>;
   marcarEnviado(id: string, agora: Date): Promise<void>;
   reagendar(id: string, erro: string, proximaTentativa: Date | null): Promise<void>;
+}
+
+/**
+ * Retenção (LGPD). Implementada com o papel pagamentos_retencao, que só lê e apaga a fila de
+ * e-mails; a API e o worker continuam sem DELETE. Apaga em lotes e devolve quantos apagou.
+ */
+export interface RetencaoDeDados {
+  apagarEmailsAntigos(limites: { enviadosAntesDe: Date; errosAntesDe: Date }, lote: number): Promise<number>;
 }
 
 export interface RegistroDeAuditoria {

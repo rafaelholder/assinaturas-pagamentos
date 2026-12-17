@@ -61,6 +61,12 @@ carência. `INCOMPLETA`, `SUSPENSA` e `CANCELADA` não têm.
 | RN-10 | Todo comando exige `Idempotency-Key` (8 a 100 caracteres de `[A-Za-z0-9_-]`). A mesma chave com o mesmo pedido devolve a resposta guardada (cabeçalho `Idempotent-Replayed: true`); com pedido diferente, 422; ainda em andamento, 409. Toda chamada ao gateway leva uma chave derivada da operação local (`checkout:<id>`, `troca:<id>:<preço>:<versão>`, `reembolso:<id>`). | `ServicoDeIdempotencia`, `GatewayStripe` | `RN-10: comando sem Idempotency-Key é recusado`; `mesma chave e mesmo pedido devolvem a mesma resposta` |
 | RN-11 | No máximo uma assinatura não encerrada por cliente. Um checkout com assinatura vigente responde 409; com uma `INCOMPLETA`, reaproveita a sessão aberta. | índice único parcial `assinatura_uma_vigente_por_cliente`, trava na linha do cliente | `RN-11: 20 checkouts paralelos do mesmo cliente criam 1 assinatura e 1 sessão`; teste do índice |
 
+## Privacidade
+
+| RN | Regra | Onde | Teste |
+|---|---|---|---|
+| RN-12 | Exclusão de conta alcança tudo o que identifica a pessoa fora da guarda fiscal: o cadastro e os avisos da fila de e-mails ficam anônimos, e aviso pendente não sai mais. Retenção: e-mail enviado é apagado depois de 30 dias e com erro depois de 90, por um papel do banco que só pode isso. | `ServicoDeClientes.anonimizar`, `dominio/retencao.ts`, `ServicoDeRetencao`, papel `pagamentos_retencao` | `com assinatura vigente é 409; depois de encerrada anonimiza e mantém recibos` (varredura do schema); `apaga enviados há mais de 30 dias e erros há mais de 90, em lotes`; `o papel de retenção só lê e apaga a fila de e-mails` |
+
 ## Papéis
 
 | Ação | CLIENTE | SUPORTE | ADMIN |

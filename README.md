@@ -133,7 +133,7 @@ npm ci
 npm run verify    # formatação, lint, tipos e testes com cobertura (precisa do Docker)
 ```
 
-81 testes em 9 arquivos, contra um Postgres 18 real (Testcontainers; cada arquivo clona um banco
+84 testes em 10 arquivos, contra um Postgres 18 real (Testcontainers; cada arquivo clona um banco
 modelo já migrado) e com a aplicação conectada como o usuário sem privilégio:
 
 | Pasta | O que prova |
@@ -211,6 +211,7 @@ valor real nas variáveis do `.env` e senha fixa no realm.
 | `Cannot connect to the Docker daemon` | Docker Desktop desligado | Ligar o Docker Desktop e repetir |
 | `Bind for 127.0.0.1:3000 failed: port is already allocated` | Porta ocupada (3000, 8181, 8026 ou 12111) | Parar o outro processo ou mudar a porta no `docker-compose.yml` |
 | `migrate` termina com erro de senha | `.env` regenerado com o volume antigo | `docker compose down -v` e subir de novo |
+| `faltou DB_RETENCAO_PASSWORD no .env` ou `role "pagamentos_retencao" does not exist` | `.env` e volume de antes do job de retenção | `./scripts/gerar-env.ps1 -Forcar`, `docker compose down -v` e subir de novo (os dados locais são sintéticos) |
 | A API não sobe e o log diz `Configuração inválida: X` | Variável `X` ausente ou fora do formato | Conferir com o `.env.example` (o log nunca mostra o valor) |
 | `Chave do Stripe em modo live (...) recusada` | Chave `sk_live_`/`rk_live_` no `.env` | Usar a chave de teste; live só com `AMBIENTE=producao` |
 | 401 com um token que parecia válido | Token vencido (5 minutos) ou emitido em outro host que não `localhost:8181` | Gerar outro com `scripts/token.ps1` |

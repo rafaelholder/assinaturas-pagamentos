@@ -29,6 +29,7 @@ flowchart TB
   stripe -. webhook .-> cli -. encaminha .-> api
   api -- pagamentos_app --> pg
   wk -- pagamentos_app --> pg
+  wk -- pagamentos_retencao --> pg
   mg -- pagamentos_owner --> pg
   wk -- relê estado --> sim
   wk -- SMTP --> mp
@@ -140,7 +141,7 @@ Tabelas de apoio sem relação: `webhook_evento` (caixa de entrada), `idempotenc
 | Índices parciais nas filas (`WHERE estado IN (...)`) | O índice tem só as linhas pendentes; não cresce com o histórico |
 | `versao` na assinatura | Trava otimista nas trocas de plano feitas pela API |
 | `ultimo_evento_em` na assinatura | RN-07: evento mais velho não muda o estado |
-| Papéis `pagamentos_owner` (migrações) e `pagamentos_app` (sem DDL, sem `DELETE`) | Menor privilégio; timeouts por sessão no papel da aplicação |
+| Papéis `pagamentos_owner` (migrações), `pagamentos_app` (sem DDL, sem `DELETE`) e `pagamentos_retencao` (só `SELECT` e `DELETE` em `email_saida`, usado pelo job de retenção) | Menor privilégio; timeouts por sessão; quem apaga dado é um papel separado que não faz mais nada |
 
 ### Consultas quentes medidas
 

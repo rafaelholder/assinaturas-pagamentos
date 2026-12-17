@@ -3,12 +3,14 @@ import pg from 'pg';
 import { inject } from 'vitest';
 import { UnidadeDeTrabalhoPg, criarBanco, criarPool } from '../../src/adaptadores/persistencia/banco.js';
 import type { Banco } from '../../src/adaptadores/persistencia/repositorios.js';
-import { SENHA_APP, SENHA_OWNER } from './global.js';
+import { SENHA_APP, SENHA_OWNER, SENHA_RETENCAO } from './global.js';
 
 export interface BancoDeTeste {
   nome: string;
   urlApp: string;
   urlOwner: string;
+  /** Papel do job de retenção: só SELECT e DELETE em email_saida. */
+  urlRetencao: string;
   pool: pg.Pool;
   banco: Banco;
   uow: UnidadeDeTrabalhoPg;
@@ -24,11 +26,12 @@ export async function criarBancoDeTeste(maximoDeConexoes = 20): Promise<BancoDeT
   const admin = new pg.Client({ host, port: porta, user: usuario, password: senha, database: 'postgres' });
   await admin.connect();
   await admin.query(`CREATE DATABASE ${nome} TEMPLATE modelo OWNER pagamentos_owner`);
-  await admin.query(`GRANT CONNECT ON DATABASE ${nome} TO pagamentos_app`);
+  await admin.query(`GRANT CONNECT ON DATABASE ${nome} TO pagamentos_app, pagamentos_retencao`);
   await admin.end();
 
   const urlApp = `postgres://pagamentos_app:${SENHA_APP}@${host}:${porta}/${nome}`;
   const urlOwner = `postgres://pagamentos_owner:${SENHA_OWNER}@${host}:${porta}/${nome}`;
+  const urlRetencao = `postgres://pagamentos_retencao:${SENHA_RETENCAO}@${host}:${porta}/${nome}`;
   const pool = criarPool({ url: urlApp, maximoDeConexoes });
   const banco = criarBanco(pool);
   const dono = new pg.Pool({ connectionString: urlOwner, max: 2 });
@@ -36,6 +39,7 @@ export async function criarBancoDeTeste(maximoDeConexoes = 20): Promise<BancoDeT
     nome,
     urlApp,
     urlOwner,
+    urlRetencao,
     pool,
     banco,
     uow: new UnidadeDeTrabalhoPg(banco),

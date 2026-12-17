@@ -113,6 +113,7 @@ export class ServicoDeReembolsos {
         const cliente = await r.clientes.porId(clienteId);
         if (cliente && !cliente.anonimizadoEm) {
           await r.emails.enfileirar({
+            clienteId: cliente.id,
             para: cliente.email,
             ...mensagens.reembolsoConcluido(cliente.nome, reembolso.valorCentavos),
           });

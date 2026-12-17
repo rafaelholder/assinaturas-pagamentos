@@ -4,6 +4,7 @@ import { verificarChaveDoGateway } from '../../src/config/configuracao.js';
 import { subirAplicacao, type AplicacaoDeTeste, type Usuario } from '../apoio/aplicacao.js';
 
 let t: AplicacaoDeTeste;
+const EMAIL_DO_CLIENTE3 = 'Cliente.Tres+promo@gmail.com';
 let precoBasico: string;
 const segredo = 'whsec_teste_local_0123456789abcdef';
 const chave = () => `seg-${crypto.randomUUID()}`;
@@ -263,6 +264,13 @@ describe('LGPD: exclusão de conta', () => {
     );
     t.simulador.renovar(g!.gateway_assinatura_id, true);
     await t.processarTudo();
+    // Sem esta pré-condição a varredura abaixo passaria no vazio: a fila tem avisos do cliente3,
+    // e ainda não enviados (o teste não chamou enviarEmails).
+    const [{ avisos }] = (await t.banco.consultar<{ avisos: string }>(
+      `select count(*) as avisos from email_saida where para = $1 and estado = 'PENDENTE'`,
+      [EMAIL_DO_CLIENTE3],
+    )) as [{ avisos: string }];
+    expect(Number(avisos)).toBeGreaterThan(0);
     await t.http.delete('/me').set('authorization', `Bearer ${token}`).expect(204);
     const [c] = await t.banco.consultar<{ nome: string; email: string; sujeito: string }>(
       'select c.nome, c.email, c.sujeito from cliente c join assinatura a on a.cliente_id = c.id where a.id = $1',
@@ -281,5 +289,28 @@ describe('LGPD: exclusão de conta', () => {
       [id],
     );
     expect(trial!.impressao_email).toMatch(/^[0-9a-f]{64}$/);
+
+    // LGPD art. 18, VI: nenhuma coluna de texto de nenhuma tabela guarda mais o e-mail ou o nome.
+    // A varredura lê o catálogo, então também cobre tabelas que surgirem depois.
+    const colunas = await t.banco.consultar<{ tabela: string; coluna: string }>(
+      `select table_name as tabela, column_name as coluna from information_schema.columns
+        where table_schema = 'public' and data_type in ('text', 'character varying', 'jsonb')`,
+    );
+    expect(colunas.length).toBeGreaterThan(20);
+    const restos: string[] = [];
+    for (const { tabela, coluna } of colunas) {
+      for (const valor of [EMAIL_DO_CLIENTE3, 'Cliente Três']) {
+        const [{ n }] = (await t.banco.consultar<{ n: string }>(
+          `select count(*) as n from "${tabela}" where "${coluna}"::text ilike $1`,
+          [`%${valor}%`],
+        )) as [{ n: string }];
+        if (Number(n) > 0) restos.push(`${tabela}.${coluna} (${n})`);
+      }
+    }
+    expect(restos).toEqual([]);
+
+    // Os avisos que ainda estavam na fila não saem mais para o endereço antigo.
+    await t.enviarEmails();
+    expect(t.emails.enviados.filter((m) => m.para === EMAIL_DO_CLIENTE3)).toEqual([]);
   });
 });
