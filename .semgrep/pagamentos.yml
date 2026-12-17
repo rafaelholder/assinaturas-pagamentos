@@ -8,7 +8,7 @@ rules:
       interpolação (vira parâmetro). CWE-89.
     pattern: sql.raw(...)
     paths:
-      include: [src/]
+      include: [/src/]
 
   - id: corpo-da-requisicao-no-log
     languages: [typescript]
@@ -25,7 +25,7 @@ rules:
           metavariable: $M
           regex: ^(log|info|warn|error|debug|trace|fatal|verbose)$
     paths:
-      include: [src/]
+      include: [/src/]
 
   - id: webhook-lido-antes-de-verificar
     languages: [typescript]
@@ -33,10 +33,14 @@ rules:
     message: >-
       No webhook, o corpo só pode ser interpretado depois de verificar a assinatura sobre os
       bytes crus (o verificador faz o JSON.parse). CWE-345.
-    patterns:
-      - pattern: JSON.parse($X.rawBody ...)
+    mode: taint
+    pattern-sources:
+      - pattern: $REQ.rawBody
+      - pattern: $REQ.body
+    pattern-sinks:
+      - pattern: JSON.parse($X)
     paths:
-      include: [src/adaptadores/web/]
+      include: [/src/adaptadores/web/]
 
   - id: assinatura-comparada-com-igualdade
     languages: [typescript]
@@ -48,7 +52,7 @@ rules:
       - pattern: $X === $H.digest(...)
       - pattern: $H.digest(...) == $X
     paths:
-      include: [src/]
+      include: [/src/]
 
   - id: aleatorio-nao-criptografico
     languages: [typescript]
@@ -56,7 +60,7 @@ rules:
     message: Math.random() não serve para id, chave ou segredo. Use node:crypto. CWE-338.
     pattern: Math.random()
     paths:
-      include: [src/]
+      include: [/src/]
 
   - id: chave-live-do-stripe-no-codigo
     languages: [typescript]
