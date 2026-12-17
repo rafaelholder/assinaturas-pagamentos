@@ -1,0 +1,196 @@
+# Ambiente completo de desenvolvimento: docker compose up -d --wait
+# Segredos vêm do .env (fora do Git). Gere com scripts/gerar-env.ps1 a partir do .env.example.
+# Só o necessário fica publicado no host, e sempre em 127.0.0.1. Portas próprias (8181, 8026)
+# para rodar ao lado do projeto de estoque (8180, 8025) sem conflito.
+#
+# Modo simulado (padrão): o gateway-simulado fala a API do Stripe e assina os webhooks.
+# Modo Stripe em teste: ajuste o .env (ver .env.example) e use --profile stripe.
+
+name: assinaturas-pagamentos
+
+x-endurecido: &endurecido
+  security_opt:
+    - no-new-privileges:true
+  restart: unless-stopped
+
+x-processo-node: &processo-node
+  <<: *endurecido
+  build: .
+  image: assinaturas-pagamentos:dev
+  cap_drop: [ALL]
+  read_only: true
+  tmpfs: [/tmp]
+
+x-ambiente-da-aplicacao: &ambiente-da-aplicacao
+  AMBIENTE: desenvolvimento
+  URL_PUBLICA: http://localhost:3000
+  DB_URL: postgres://pagamentos_app:${DB_APP_PASSWORD:?faltou DB_APP_PASSWORD no .env}@postgres:5432/pagamentos
+  OIDC_EMISSOR: http://localhost:8181/realms/pagamentos
+  OIDC_JWKS_URL: http://keycloak:8080/realms/pagamentos/protocol/openid-connect/certs
+  STRIPE_API_KEY: ${STRIPE_API_KEY:?faltou STRIPE_API_KEY no .env}
+  STRIPE_API_URL: ${STRIPE_API_URL-}
+  STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:?faltou STRIPE_WEBHOOK_SECRET no .env}
+  CHAVE_HASH_EMAIL: ${CHAVE_HASH_EMAIL:?faltou CHAVE_HASH_EMAIL no .env}
+  SMTP_HOST: mailpit
+  SMTP_PORTA: '1025'
+  LIMITE_POR_MINUTO: ${LIMITE_POR_MINUTO:-120}
+  LIMITE_CHECKOUT_POR_MINUTO: ${LIMITE_CHECKOUT_POR_MINUTO:-10}
+  LOG_NIVEL: ${LOG_NIVEL:-info}
+  CORS_ORIGENS: http://localhost:3000
+
+x-saude-node: &saude-node # Porta de gestão (9000) não é publicada no host.
+  test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:9000/saude/pronto']
+  interval: 5s
+  timeout: 3s
+  retries: 30
+  start_period: 10s
+
+services:
+  postgres:
+    <<: *endurecido
+    image: postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    environment:
+      POSTGRES_DB: pagamentos
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?rode scripts/gerar-env.ps1 para criar o .env}
+      # Lidas pelo 00-papeis.sh na primeira inicialização do volume.
+      DB_OWNER_PASSWORD: ${DB_OWNER_PASSWORD:?faltou DB_OWNER_PASSWORD no .env}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:?faltou DB_APP_PASSWORD no .env}
+    volumes:
+      - dados-postgres:/var/lib/postgresql
+      - ./docker/postgres/00-papeis.sh:/docker-entrypoint-initdb.d/00-papeis.sh:ro
+      - ./docker/postgres/papeis.sql:/papeis/papeis.sql:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d pagamentos']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Aplica drizzle/ (schema, gatilhos, permissões e catálogo) como pagamentos_owner e termina.
+  migrate:
+    <<: *processo-node
+    restart: 'no'
+    command: ['node', 'dist/migrar.js']
+    environment:
+      DB_URL_MIGRACAO: postgres://pagamentos_owner:${DB_OWNER_PASSWORD}@postgres:5432/pagamentos
+      PASTA_MIGRACOES: drizzle
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  keycloak:
+    <<: *endurecido
+    image: quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43
+    command: ['start-dev', '--import-realm']
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:?faltou KC_ADMIN_PASSWORD no .env}
+      # Emissor público (o que o navegador e o token veem). A API busca as chaves pelo nome
+      # interno (keycloak:8080), por isso o backchannel é dinâmico.
+      KC_HOSTNAME: http://localhost:8181
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: 'true'
+      KC_HEALTH_ENABLED: 'true'
+      # Senhas dos usuários de teste, substituídas no import do realm.
+      KC_SENHA_CLIENTE1: ${KC_SENHA_CLIENTE1:?faltou KC_SENHA_CLIENTE1 no .env}
+      KC_SENHA_CLIENTE2: ${KC_SENHA_CLIENTE2:?faltou KC_SENHA_CLIENTE2 no .env}
+      KC_SENHA_SUPORTE: ${KC_SENHA_SUPORTE:?faltou KC_SENHA_SUPORTE no .env}
+      KC_SENHA_ADMIN: ${KC_SENHA_ADMIN:?faltou KC_SENHA_ADMIN no .env}
+    volumes:
+      - ./docker/keycloak/realm-pagamentos.json:/opt/keycloak/data/import/realm-pagamentos.json:ro
+    ports:
+      - '127.0.0.1:8181:8080'
+    healthcheck:
+      # A imagem não tem curl: HTTP cru pela porta de gestão (9000).
+      test:
+        - CMD-SHELL
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000 &&
+          printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          grep -q '"UP"' <&3
+      interval: 5s
+      timeout: 5s
+      retries: 40
+      start_period: 20s
+
+  mailpit:
+    <<: *endurecido
+    image: axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: [/tmp]
+    ports:
+      - '127.0.0.1:8026:8025'
+    healthcheck:
+      test: ['CMD', '/mailpit', 'readyz']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Fala a API do Stripe (o subconjunto que a aplicação usa) e assina os webhooks com o
+  # STRIPE_WEBHOOK_SECRET. A página de pagamento simulada fica em http://localhost:12111.
+  gateway-simulado:
+    <<: *processo-node
+    command: ['node', 'dist/simulador/main.js']
+    environment:
+      STRIPE_API_KEY: ${STRIPE_API_KEY}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET}
+      SIMULADOR_URL_DO_WEBHOOK: http://app:3000/webhooks/stripe
+      SIMULADOR_URL_PUBLICA: http://localhost:12111
+      PORTA: '12111'
+    ports:
+      - '127.0.0.1:12111:12111'
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:12111/simulador/saude']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  app:
+    <<: *processo-node
+    environment:
+      <<: *ambiente-da-aplicacao
+    ports:
+      - '127.0.0.1:3000:3000'
+    healthcheck: *saude-node
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      keycloak:
+        condition: service_healthy
+      gateway-simulado:
+        condition: service_healthy
+
+  # Mesma imagem: fila de webhooks, e-mails, carência (RN-05), reembolsos pendentes e conciliação (RN-08).
+  worker:
+    <<: *processo-node
+    command: ['node', 'dist/worker.js']
+    environment:
+      <<: *ambiente-da-aplicacao
+    healthcheck: *saude-node
+    depends_on:
+      app:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+
+  # Só com --profile stripe: encaminha os webhooks da conta de teste para a API.
+  # O "stripe listen" imprime o whsec_ que vai no STRIPE_WEBHOOK_SECRET do .env.
+  stripe-cli:
+    <<: *endurecido
+    profiles: [stripe]
+    image: stripe/stripe-cli:v1.56.4@sha256:b00156813544c55b305ce8d9abb071ecfac936262910fcb80d6208d312b387a0
+    cap_drop: [ALL]
+    command:
+      - listen
+      - --forward-to
+      - http://app:3000/webhooks/stripe
+      - --events
+      - checkout.session.completed,checkout.session.expired,customer.subscription.created,customer.subscription.updated,customer.subscription.deleted,invoice.paid,invoice.payment_failed
+    environment:
+      STRIPE_API_KEY: ${STRIPE_CLI_API_KEY:-${STRIPE_API_KEY}}
+    depends_on:
+      app:
+        condition: service_healthy
+
+volumes:
+  dados-postgres:

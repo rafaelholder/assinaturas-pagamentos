@@ -1,0 +1,66 @@
+# Configuração do Gitleaks do projeto: as regras padrão mais as específicas deste repositório.
+# Usada pelo hook de pre-commit (.githooks/pre-commit) e pelo CI (.github/workflows/seguranca.yml).
+
+title = "assinaturas-pagamentos"
+
+[extend]
+useDefault = true
+
+# Chave do Stripe em modo live (secreta ou restrita). Nunca deveria existir neste repositório.
+[[rules]]
+id = "stripe-chave-live"
+description = "Chave do Stripe em modo live"
+regex = '''\b((?:sk|rk)_live_[A-Za-z0-9]{10,})\b'''
+secretGroup = 1
+keywords = ["sk_live_", "rk_live_"]
+
+# Chave de teste do Stripe com valor real (a de teste também dá acesso à conta).
+# Os testes usam valores sintéticos fixos, listados na allowlist.
+[[rules]]
+id = "stripe-chave-teste"
+description = "Chave de teste do Stripe com valor real"
+regex = '''\b((?:sk|rk)_test_[A-Za-z0-9]{20,})\b'''
+secretGroup = 1
+keywords = ["sk_test_", "rk_test_"]
+
+# Segredo de assinatura de webhook (whsec_) com valor real.
+[[rules]]
+id = "stripe-segredo-webhook"
+description = "Segredo de webhook do Stripe"
+regex = '''\b(whsec_[A-Za-z0-9]{24,})\b'''
+secretGroup = 1
+keywords = ["whsec_"]
+
+# Senha embutida numa URL de conexão (postgres://u:senha@host).
+[[rules]]
+id = "senha-em-url-de-conexao"
+description = "Senha embutida em URL de conexão"
+regex = '''(?i)postgres(?:ql)?://[^:\s/@]+:([^@\s'"$]{4,})@'''
+secretGroup = 1
+keywords = ["postgres"]
+
+# Variáveis do .env com valor real (o .env.example usa "troque-me").
+[[rules]]
+id = "segredo-do-env"
+description = "Segredo do ambiente (.env) com valor real"
+regex = '''(?m)^(?:POSTGRES_PASSWORD|DB_OWNER_PASSWORD|DB_APP_PASSWORD|KC_ADMIN_PASSWORD|KC_SENHA_[A-Z0-9]+|CHAVE_HASH_EMAIL|STRIPE_API_KEY|STRIPE_WEBHOOK_SECRET|STRIPE_CLI_API_KEY)=([^\s#]+)'''
+secretGroup = 1
+keywords = ["password=", "kc_senha_", "chave_hash_email=", "stripe_api_key=", "stripe_webhook_secret=", "stripe_cli_api_key="]
+[rules.allowlist]
+regexTarget = "match"
+regexes = ['''=troque-me$''']
+
+# Senha fixa no realm do Keycloak (o realm só aceita placeholder ${KC_SENHA_...}).
+[[rules]]
+id = "senha-fixa-no-realm"
+description = "Credencial com valor fixo no realm do Keycloak"
+regex = '''"value"\s*:\s*"([^"$][^"]{3,})"'''
+secretGroup = 1
+path = '''docker/keycloak/.*\.json$'''
+keywords = ['"value"']
+
+[allowlist]
+description = "Valores sintéticos dos testes e arquivos gerados localmente"
+paths = ['''(^|/)dist/''', '''(^|/)coverage/''']
+# Constantes dos testes: não abrem conta nenhuma (o simulador e o stripe-mock aceitam qualquer chave).
+regexes = ['''sk_test_simulador_de_teste_local''', '''whsec_teste_local_0123456789abcdef''', '''whsec_contrato_0123456789abcdef''', '''whsec_novo_0123456789abcdef''']

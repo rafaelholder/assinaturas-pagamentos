@@ -1,0 +1,9 @@
+# Só o necessário para o build entra no contexto (nada de .env, .git, testes ou resultados locais).
+*
+!package.json
+!package-lock.json
+!.npmrc
+!tsconfig.json
+!tsconfig.build.json
+!src/
+!drizzle/

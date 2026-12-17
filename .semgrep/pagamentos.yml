@@ -1,0 +1,69 @@
+# Regras do projeto, além dos pacotes p/typescript, p/nodejs e p/security-audit.
+rules:
+  - id: sql-cru-do-drizzle
+    languages: [typescript]
+    severity: ERROR
+    message: >-
+      sql.raw() insere texto sem parâmetro. Use o construtor do Drizzle ou sql`` com
+      interpolação (vira parâmetro). CWE-89.
+    pattern: sql.raw(...)
+    paths:
+      include: [src/]
+
+  - id: corpo-da-requisicao-no-log
+    languages: [typescript]
+    severity: ERROR
+    message: >-
+      O corpo da requisição pode ter e-mail e nome (LGPD) e, no webhook, dados do Stripe.
+      Logue ids, não o corpo. CWE-532.
+    patterns:
+      - pattern-either:
+          - pattern: $LOG.$M(..., $REQ.body, ...)
+          - pattern: $LOG.$M(..., $REQ.rawBody, ...)
+          - pattern: '$LOG.$M(..., { ..., body: $REQ.body, ... }, ...)'
+      - metavariable-regex:
+          metavariable: $M
+          regex: ^(log|info|warn|error|debug|trace|fatal|verbose)$
+    paths:
+      include: [src/]
+
+  - id: webhook-lido-antes-de-verificar
+    languages: [typescript]
+    severity: ERROR
+    message: >-
+      No webhook, o corpo só pode ser interpretado depois de verificar a assinatura sobre os
+      bytes crus (o verificador faz o JSON.parse). CWE-345.
+    patterns:
+      - pattern: JSON.parse($X.rawBody ...)
+    paths:
+      include: [src/adaptadores/web/]
+
+  - id: assinatura-comparada-com-igualdade
+    languages: [typescript]
+    severity: ERROR
+    message: >-
+      Comparar HMAC com === vaza tempo; use crypto.timingSafeEqual. CWE-208.
+    pattern-either:
+      - pattern: $H.digest(...) === $X
+      - pattern: $X === $H.digest(...)
+      - pattern: $H.digest(...) == $X
+    paths:
+      include: [src/]
+
+  - id: aleatorio-nao-criptografico
+    languages: [typescript]
+    severity: ERROR
+    message: Math.random() não serve para id, chave ou segredo. Use node:crypto. CWE-338.
+    pattern: Math.random()
+    paths:
+      include: [src/]
+
+  - id: chave-live-do-stripe-no-codigo
+    languages: [typescript]
+    severity: ERROR
+    message: Chave live do Stripe no código. Segredo só no .env. CWE-798.
+    patterns:
+      - pattern: '"$S"'
+      - metavariable-regex:
+          metavariable: $S
+          regex: ^(sk|rk)_live_[A-Za-z0-9]{8,}

@@ -1,0 +1,168 @@
+{
+  "realm": "pagamentos",
+  "enabled": true,
+  "displayName": "Assinaturas e pagamentos (desenvolvimento)",
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": false,
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 36000,
+  "bruteForceProtected": true,
+  "failureFactor": 5,
+  "waitIncrementSeconds": 60,
+  "maxFailureWaitSeconds": 900,
+  "permanentLockout": false,
+  "passwordPolicy": "length(12)",
+  "roles": {
+    "realm": [
+      {
+        "name": "CLIENTE",
+        "description": "Assina, troca de plano, cancela e vê as próprias faturas"
+      },
+      {
+        "name": "SUPORTE",
+        "description": "Lê assinaturas, faturas, reembolsos e divergências de qualquer cliente; não reembolsa"
+      },
+      {
+        "name": "ADMIN",
+        "description": "Tudo do suporte, mais reembolso, conciliação manual e trilha de auditoria"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "pagamentos-api",
+      "name": "API de pagamentos (só audiência)",
+      "enabled": true,
+      "bearerOnly": false,
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "implicitFlowEnabled": false,
+      "protocol": "openid-connect"
+    },
+    {
+      "clientId": "pagamentos-swagger",
+      "name": "Swagger UI (PKCE)",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "redirectUris": ["http://localhost:3000/docs/oauth2-redirect.html"],
+      "webOrigins": ["http://localhost:3000"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "protocol": "openid-connect",
+      "protocolMappers": [
+        {
+          "name": "audiencia-pagamentos-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "pagamentos-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "pagamentos-cli-dev",
+      "name": "Linha de comando (somente desenvolvimento)",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "implicitFlowEnabled": false,
+      "protocol": "openid-connect",
+      "protocolMappers": [
+        {
+          "name": "audiencia-pagamentos-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "pagamentos-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "id": "7c1d2e3f-4a5b-4c6d-8e9f-000000000001",
+      "username": "cliente1",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Clara",
+      "lastName": "Cliente",
+      "email": "cliente1@exemplo.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${KC_SENHA_CLIENTE1}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["CLIENTE"]
+    },
+    {
+      "id": "7c1d2e3f-4a5b-4c6d-8e9f-000000000002",
+      "username": "cliente2",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Caio",
+      "lastName": "Cliente",
+      "email": "cliente2@exemplo.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${KC_SENHA_CLIENTE2}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["CLIENTE"]
+    },
+    {
+      "id": "7c1d2e3f-4a5b-4c6d-8e9f-000000000003",
+      "username": "suporte",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Sara",
+      "lastName": "Suporte",
+      "email": "suporte@exemplo.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${KC_SENHA_SUPORTE}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["SUPORTE"]
+    },
+    {
+      "id": "7c1d2e3f-4a5b-4c6d-8e9f-000000000004",
+      "username": "admin",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Ana",
+      "lastName": "Admin",
+      "email": "admin@exemplo.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${KC_SENHA_ADMIN}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["ADMIN"]
+    }
+  ]
+}

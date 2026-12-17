@@ -1,0 +1,19 @@
+#!/bin/sh
+# Bloqueia o commit se o que está no stage tiver segredo (Gitleaks com .gitleaks.toml).
+# Ativar uma vez por clone:  git config core.hooksPath .githooks
+# Usa o gitleaks instalado; sem ele, usa a imagem Docker (mesma versão do CI).
+set -eu
+raiz=$(git rev-parse --show-toplevel)
+cd "$raiz"
+imagem="zricethezav/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f"
+
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks git --pre-commit --staged --config .gitleaks.toml --redact --no-banner --exit-code 1 .
+elif docker info >/dev/null 2>&1; then
+  MSYS_NO_PATHCONV=1 docker run --rm -v "$raiz:/repo" -w /repo "$imagem" \
+    git --pre-commit --staged --config /repo/.gitleaks.toml --redact --no-banner --exit-code 1 /repo
+else
+  echo "pre-commit: Gitleaks não encontrado (nem binário, nem Docker ligado)." >&2
+  echo "Instale com 'winget install Gitleaks.Gitleaks' ou ligue o Docker. O commit foi bloqueado." >&2
+  exit 1
+fi

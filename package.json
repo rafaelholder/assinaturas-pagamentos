@@ -1,0 +1,75 @@
+{
+  "name": "assinaturas-pagamentos",
+  "version": "0.1.0",
+  "description": "API de planos, assinaturas e cobrança recorrente com Stripe (modo de teste), webhooks idempotentes e gateway falso para rodar sem conta.",
+  "private": true,
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/main.js",
+    "start:worker": "node dist/worker.js",
+    "migrar": "node dist/migrar.js",
+    "db:gerar": "drizzle-kit generate",
+    "formato": "prettier --check .",
+    "formato:aplicar": "prettier --write .",
+    "lint": "eslint . && depcruise src --config .dependency-cruiser.cjs",
+    "tipos": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "test:cov": "vitest run --coverage",
+    "verify": "npm run formato && npm run lint && npm run tipos && npm run test:cov"
+  },
+  "dependencies": {
+    "@nestjs/common": "12.7.2",
+    "@nestjs/core": "12.7.2",
+    "@nestjs/platform-express": "12.7.2",
+    "@nestjs/swagger": "12.1.3",
+    "@nestjs/throttler": "6.8.0",
+    "drizzle-orm": "0.45.4",
+    "express": "5.3.0",
+    "helmet": "9.0.0",
+    "jose": "6.3.1",
+    "nestjs-pino": "5.3.2",
+    "nodemailer": "10.6.7",
+    "pg": "8.23.1",
+    "pino": "10.4.0",
+    "pino-http": "11.0.0",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2",
+    "stripe": "23.3.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@nestjs/testing": "12.7.2",
+    "@swc/core": "1.16.31",
+    "@testcontainers/postgresql": "12.2.3",
+    "@types/express": "5.0.6",
+    "@types/node": "26.6.12",
+    "@types/nodemailer": "8.0.2",
+    "@types/pg": "8.23.1",
+    "@types/supertest": "7.2.1",
+    "@vitest/coverage-v8": "5.1.2",
+    "dependency-cruiser": "18.9.1",
+    "drizzle-kit": "0.31.11",
+    "eslint": "10.17.0",
+    "eslint-plugin-security": "4.2.1",
+    "fast-check": "5.0.0",
+    "globals": "17.15.0",
+    "prettier": "3.10.3",
+    "supertest": "7.3.2",
+    "testcontainers": "12.2.3",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.76.0",
+    "unplugin-swc": "2.0.0",
+    "vitest": "5.1.2"
+  },
+  "overrides": {
+    "@esbuild-kit/core-utils": {
+      "esbuild": "0.25.12"
+    }
+  }
+}

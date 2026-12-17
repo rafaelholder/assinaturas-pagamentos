@@ -1,0 +1,11 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.vscode/
+.idea/
+
+# Segredos locais (gerados por scripts/gerar-env.ps1)
+.env
+.env.*
+!.env.example
