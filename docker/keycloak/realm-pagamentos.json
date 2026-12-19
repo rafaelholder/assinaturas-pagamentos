@@ -93,6 +93,22 @@
           }
         }
       ]
+    },
+    {
+      "clientId": "pagamentos-eliminacao",
+      "name": "Worker: exclusão de usuários (LGPD)",
+      "description": "Cliente de serviço do worker. Só exclui o usuário quando o cliente exclui a conta (DELETE /me). Papel único: manage-users.",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${KC_SEGREDO_ELIMINACAO}",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "protocol": "openid-connect",
+      "defaultClientScopes": ["basic", "roles", "kc-admin-api"],
+      "optionalClientScopes": []
     }
   ],
   "users": [
@@ -163,6 +179,14 @@
         }
       ],
       "realmRoles": ["ADMIN"]
+    },
+    {
+      "username": "service-account-pagamentos-eliminacao",
+      "enabled": true,
+      "serviceAccountClientId": "pagamentos-eliminacao",
+      "clientRoles": {
+        "realm-management": ["manage-users"]
+      }
     }
   ]
 }

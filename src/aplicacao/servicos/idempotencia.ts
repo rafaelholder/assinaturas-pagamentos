@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { inicioDaValidadeDaIdempotencia } from '../../dominio/retencao.js';
 import { conflito, invalido } from '../erros.js';
 import type { Relogio, UnidadeDeTrabalho } from '../portas.js';
 
@@ -14,6 +15,7 @@ const FORMATO_DA_CHAVE = /^[A-Za-z0-9_-]{8,100}$/;
  * RN-10: comandos exigem Idempotency-Key. A mesma chave com o mesmo pedido devolve a mesma
  * resposta sem executar de novo; com pedido diferente é erro 422; enquanto a primeira ainda
  * roda, 409. Se o processo cair no meio, a reserva vence em 60 s e a chave volta a valer.
+ * A chave vale 24 h: depois disso o mesmo valor é um comando novo, e o job de retenção a apaga.
  */
 export class ServicoDeIdempotencia {
   constructor(
@@ -47,6 +49,7 @@ export class ServicoDeIdempotencia {
         impressao,
         agora,
         bloqueioAte: new Date(agora.getTime() + 60_000),
+        validaDesde: inicioDaValidadeDaIdempotencia(agora),
       }),
     );
     switch (reserva.situacao) {

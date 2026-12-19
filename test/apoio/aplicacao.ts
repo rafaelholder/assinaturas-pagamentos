@@ -6,7 +6,8 @@ import { Test } from '@nestjs/testing';
 import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from 'jose';
 import request from 'supertest';
 import type { Papel } from '../../src/aplicacao/modelos.js';
-import type { EnviadorDeEmail, Relogio } from '../../src/aplicacao/portas.js';
+import type { EnviadorDeEmail, ProvedorDeIdentidade, Relogio } from '../../src/aplicacao/portas.js';
+import { ServicoDeEliminacaoExterna } from '../../src/aplicacao/servicos/eliminacao-externa.js';
 import { ServicoDePlanos } from '../../src/aplicacao/servicos/planos.js';
 import { ServicoDeEmails } from '../../src/aplicacao/servicos/jobs.js';
 import { ServicoDeWebhooks } from '../../src/aplicacao/servicos/webhooks.js';
@@ -40,6 +41,17 @@ export class CaixaDeEmails implements EnviadorDeEmail {
   enviar(m: { para: string; assunto: string; texto: string }): Promise<void> {
     if (this.falhar) return Promise.reject(new Error('SMTP fora do ar (simulado)'));
     this.enviados.push(m);
+    return Promise.resolve();
+  }
+}
+
+/** Keycloak de mentira: guarda os subs excluídos; pode falhar para testar a retentativa. */
+export class IdentidadeDeTeste implements ProvedorDeIdentidade {
+  readonly excluidos: string[] = [];
+  falhar = false;
+  excluirUsuario(sujeito: string): Promise<void> {
+    if (this.falhar) return Promise.reject(new Error('Keycloak fora do ar (simulado)'));
+    this.excluidos.push(sujeito);
     return Promise.resolve();
   }
 }
@@ -94,7 +106,10 @@ export interface AplicacaoDeTeste {
   opcoesDoSimulador: OpcoesDoSimulador;
   relogio: RelogioDeTeste;
   emails: CaixaDeEmails;
+  identidade: IdentidadeDeTeste;
   chaveDoSimulador: string;
+  /** Roda a fila de eliminação nos terceiros até esvaziar (o que o worker faria). */
+  eliminarExternos(): Promise<number>;
   token(usuario: Usuario, extras?: Record<string, unknown>): Promise<string>;
   /** Entrega os webhooks pendentes e processa a caixa de entrada até esvaziar. */
   processarTudo(ordem?: Parameters<Simulador['entregarPendentes']>[0]): Promise<void>;
@@ -137,6 +152,7 @@ export async function subirAplicacao(ambiente: Record<string, string> = {}): Pro
   const jwk = { ...(await exportJWK(publicKey)), kid: 'teste', alg: 'RS256' };
   const relogio = new RelogioDeTeste();
   const emails = new CaixaDeEmails();
+  const identidade = new IdentidadeDeTeste();
 
   const modulo = await Test.createTestingModule({ imports: [AppModule.com(config)] })
     .overrideProvider(VerificadorDeToken)
@@ -145,6 +161,8 @@ export async function subirAplicacao(ambiente: Record<string, string> = {}): Pro
     .useValue(relogio)
     .overrideProvider(T.ENVIADOR_EMAIL)
     .useValue(emails)
+    .overrideProvider(T.IDENTIDADE)
+    .useValue(identidade)
     .compile();
   const app = modulo.createNestApplication<NestExpressApplication>({ rawBody: true, logger: false });
   configurarHttp(app, config);
@@ -155,6 +173,7 @@ export async function subirAplicacao(ambiente: Record<string, string> = {}): Pro
 
   const webhooks = app.get(ServicoDeWebhooks);
   const servicoDeEmails = app.get(ServicoDeEmails);
+  const eliminacoes = app.get(ServicoDeEliminacaoExterna);
 
   return {
     app,
@@ -165,7 +184,13 @@ export async function subirAplicacao(ambiente: Record<string, string> = {}): Pro
     opcoesDoSimulador,
     relogio,
     emails,
+    identidade,
     chaveDoSimulador,
+    async eliminarExternos() {
+      let n = 0;
+      while (await eliminacoes.executarProxima()) n++;
+      return n;
+    },
     async token(usuario, extras = {}) {
       const u = USUARIOS[usuario];
       // As claims padrão vêm primeiro; extras (iss, aud, exp adulterados) prevalecem.

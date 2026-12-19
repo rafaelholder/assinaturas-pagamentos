@@ -5,6 +5,7 @@ import { subirAplicacao, type AplicacaoDeTeste, type Usuario } from '../apoio/ap
 
 let t: AplicacaoDeTeste;
 const EMAIL_DO_CLIENTE3 = 'Cliente.Tres+promo@gmail.com';
+const SUB_DO_CLIENTE3 = '00000000-0000-4000-8000-000000000003';
 let precoBasico: string;
 const segredo = 'whsec_teste_local_0123456789abcdef';
 const chave = () => `seg-${crypto.randomUUID()}`;
@@ -36,6 +37,7 @@ describe('autenticação e papéis (negação por padrão)', () => {
   const rotas: { metodo: 'get' | 'post' | 'delete'; caminho: string; permitidos: Usuario[] }[] = [
     { metodo: 'get', caminho: '/me/assinatura', permitidos: ['cliente1'] },
     { metodo: 'get', caminho: '/me/faturas', permitidos: ['cliente1'] },
+    { metodo: 'get', caminho: '/me/dados', permitidos: ['cliente1'] },
     { metodo: 'get', caminho: '/admin/assinaturas', permitidos: ['suporte', 'admin'] },
     { metodo: 'get', caminho: '/admin/divergencias', permitidos: ['suporte', 'admin'] },
     { metodo: 'get', caminho: '/admin/auditoria', permitidos: ['admin'] },
@@ -271,6 +273,19 @@ describe('LGPD: exclusão de conta', () => {
       [EMAIL_DO_CLIENTE3],
     )) as [{ avisos: string }];
     expect(Number(avisos)).toBeGreaterThan(0);
+    // Minimização: o gateway recebeu só o e-mail, nunca o nome.
+    const [{ gateway_cliente_id: cus, cliente_id: clienteId }] = (await t.banco.consultar<{
+      gateway_cliente_id: string;
+      cliente_id: string;
+    }>('select c.gateway_cliente_id, c.id as cliente_id from cliente c where c.sujeito = $1', [
+      SUB_DO_CLIENTE3,
+    ])) as [{ gateway_cliente_id: string; cliente_id: string }];
+    expect(t.simulador.cliente(cus)).toMatchObject({ email: EMAIL_DO_CLIENTE3, name: null });
+    const chavesAntes = await t.banco.consultar('select 1 from idempotencia where sujeito = $1', [
+      SUB_DO_CLIENTE3,
+    ]);
+    expect(chavesAntes.length).toBeGreaterThan(0);
+
     await t.http.delete('/me').set('authorization', `Bearer ${token}`).expect(204);
     const [c] = await t.banco.consultar<{ nome: string; email: string; sujeito: string }>(
       'select c.nome, c.email, c.sujeito from cliente c join assinatura a on a.cliente_id = c.id where a.id = $1',
@@ -312,5 +327,26 @@ describe('LGPD: exclusão de conta', () => {
     // Os avisos que ainda estavam na fila não saem mais para o endereço antigo.
     await t.enviarEmails();
     expect(t.emails.enviados.filter((m) => m.para === EMAIL_DO_CLIENTE3)).toEqual([]);
+
+    // P4: as chaves de idempotência deixam de apontar para o sub original.
+    expect(
+      await t.banco.consultar('select 1 from idempotencia where sujeito = $1', [SUB_DO_CLIENTE3]),
+    ).toEqual([]);
+
+    // P3: o worker elimina nos terceiros, fora da transação da exclusão.
+    expect(await t.eliminarExternos()).toBe(2);
+    expect(t.simulador.cliente(cus)).toMatchObject({
+      email: `anonimizado+${clienteId}@invalido.test`,
+      name: null,
+    });
+    expect(t.identidade.excluidos).toEqual([SUB_DO_CLIENTE3]);
+    const tarefas = await t.banco.consultar<{ destino: string; estado: string; referencia: string | null }>(
+      'select destino, estado, referencia from eliminacao_externa where cliente_id = $1 order by destino',
+      [clienteId],
+    );
+    expect(tarefas).toEqual([
+      { destino: 'GATEWAY', estado: 'CONCLUIDA', referencia: null },
+      { destino: 'IDENTIDADE', estado: 'CONCLUIDA', referencia: null },
+    ]);
   });
 });

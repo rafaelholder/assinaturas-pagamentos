@@ -67,6 +67,13 @@ export function criarSimulador(opcoes: OpcoesDoSimulador) {
   const entregues: Evento[] = [];
   let entregando = false;
 
+  function clienteExistente(id: string): Objeto {
+    const c = clientes.get(id);
+    if (!c)
+      throw new ErroStripe(404, 'invalid_request_error', 'resource_missing', `No such customer: '${id}'`);
+    return c;
+  }
+
   // ---------------------------------------------------------------- eventos
 
   function emitir(type: string, objeto: unknown): void {
@@ -411,12 +418,27 @@ export function criarSimulador(opcoes: OpcoesDoSimulador) {
       const c: Objeto = {
         id: novoId('cus'),
         object: 'customer',
-        email: req.body.email,
-        name: req.body.name,
+        email: req.body.email ?? null,
+        name: req.body.name ?? null,
         metadata: req.body.metadata ?? {},
         created: agoraEmSegundos(),
       };
       clientes.set(c.id, c);
+      return c;
+    }),
+  );
+  v1.get(
+    '/customers/:id',
+    rota((req) => clienteExistente(String(req.params.id))),
+  );
+  v1.post(
+    '/customers/:id',
+    rota((req) => {
+      const c = clienteExistente(String(req.params.id));
+      // Como na API: campo enviado vazio é apagado.
+      for (const campo of ['email', 'name', 'phone', 'description'] as const) {
+        if (campo in req.body) c[campo] = req.body[campo] === '' ? null : req.body[campo];
+      }
       return c;
     }),
   );
@@ -617,6 +639,7 @@ export function criarSimulador(opcoes: OpcoesDoSimulador) {
     renovar,
     retentar,
     sessaoPorUrl: (url: string) => sessoes.get(url.split('/').pop() ?? ''),
+    cliente: (id: string) => structuredClone(clientes.get(id)),
   };
 }
 

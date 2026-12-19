@@ -18,6 +18,7 @@ export interface Cliente {
   email: string;
   gatewayClienteId: string | null;
   anonimizadoEm: Date | null;
+  criadoEm: Date;
 }
 
 export interface Plano {

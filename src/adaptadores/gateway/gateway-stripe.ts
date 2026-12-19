@@ -75,16 +75,29 @@ export class GatewayStripe implements GatewayDePagamento {
     });
   }
 
-  criarCliente(
-    cliente: { clienteId: string; email: string; nome: string },
-    chaveIdempotencia: string,
-  ): Promise<string> {
+  criarCliente(cliente: { clienteId: string; email: string }, chaveIdempotencia: string): Promise<string> {
     return traduzirErro(async () => {
       const criado = await this.stripe.customers.create(
-        { email: cliente.email, name: cliente.nome, metadata: { cliente_id: cliente.clienteId } },
+        { email: cliente.email, metadata: { cliente_id: cliente.clienteId } },
         { idempotencyKey: chaveIdempotencia },
       );
       return criado.id;
+    });
+  }
+
+  anonimizarCliente(
+    gatewayClienteId: string,
+    emailAnonimo: string,
+    chaveIdempotencia: string,
+  ): Promise<void> {
+    return traduzirErro(async () => {
+      // String vazia apaga o campo na API do Stripe. O cliente fica (as faturas apontam para ele),
+      // sem nome e com um e-mail que não leva a ninguém.
+      await this.stripe.customers.update(
+        gatewayClienteId,
+        { email: emailAnonimo, name: '', phone: '', description: '' },
+        { idempotencyKey: chaveIdempotencia },
+      );
     });
   }
 

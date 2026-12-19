@@ -56,7 +56,8 @@ PCI DSS 4.0 e LGPD.
 ## LGPD
 
 - **Minimização:** o cliente local guarda `sub`, nome e e-mail, e só. Nenhum dado de cartão, nem
-  o payload dos webhooks (a caixa de entrada guarda tipo, ids e datas).
+  o payload dos webhooks (a caixa de entrada guarda tipo, ids e datas). O Stripe recebe só o
+  e-mail (o recibo precisa dele), nunca o nome.
 - **Trial sem e-mail em claro:** `uso_de_trial` guarda o HMAC do e-mail normalizado. A regra de
   um trial por pessoa continua valendo depois que a conta é excluída.
 - **Logs:** o pino remove e-mail, `authorization`, `stripe-signature`, `idempotency-key` e
@@ -67,19 +68,37 @@ PCI DSS 4.0 e LGPD.
   na mesma transação, e a ação é auditada. Faturas, pagamentos e auditoria ficam, porque
   comprovam cobrança e têm guarda fiscal; eles se ligam a um cliente sem identificação. O teste
   varre todas as colunas de texto e JSON do schema (lidas do catálogo, então tabelas novas entram
-  sozinhas) atrás do e-mail e do nome do cliente excluído.
+  sozinhas) atrás do e-mail e do nome do cliente excluído. As chaves de idempotência do cliente
+  deixam de apontar para o `sub` original.
+- **Eliminação nos terceiros:** a mesma transação agenda, em `eliminacao_externa`, o que precisa
+  sair do Stripe e do Keycloak. O worker executa fora da transação (como toda chamada ao
+  gateway), com retentativa de 2^n x 5 s e no máximo 8 tentativas: no Stripe, o cliente fica sem
+  nome e com um e-mail anônimo (ele continua existindo, porque as faturas apontam para ele); no
+  Keycloak, o usuário é excluído. Para isso o worker usa um cliente de serviço próprio,
+  `pagamentos-eliminacao`, cujo único papel é `manage-users`, com os escopos `basic`, `roles` e
+  `kc-admin-api` (este último põe no token a audiência que a API de administração do Keycloak
+  26.8 exige). Ao concluir, a referência ao terceiro (`cus_...`, `sub`) é apagada da linha; uma
+  tarefa que esgota as tentativas fica em `ERRO`, com a referência, para alguém resolver à mão.
+- **Acesso e portabilidade (`GET /me/dados`, RN-13):** devolve em JSON conta, assinaturas,
+  faturas, pagamentos, reembolsos e e-mails do titular. Não entram ids do gateway nem quem da
+  equipe pediu um reembolso (dado de terceiro). Resposta com `Cache-Control: no-store`, limite de
+  5 por minuto, e cada exportação fica na auditoria (`DADOS_EXPORTADOS`). Sem paginação de
+  propósito: o volume por titular é limitado (uma assinatura vigente, uma fatura por mês, e-mails
+  apagados em 30 a 90 dias).
 - **Retenção (RN-12):** o texto de um aviso não tem finalidade depois do envio. Um job diário do
-  worker apaga, em lotes, os e-mails enviados há mais de 30 dias e os com erro há mais de 90. Ele
-  conecta com um papel próprio, `pagamentos_retencao`, que só lê e apaga `email_saida`; a API e o
-  resto do worker continuam sem `DELETE` em lugar nenhum. Atenção: os prazos são uma decisão de
+  worker apaga, em lotes, os e-mails enviados há mais de 30 dias, os com erro há mais de 90 e as
+  chaves de idempotência com mais de 24 h (RN-10). Ele conecta com um papel próprio,
+  `pagamentos_retencao`, que só lê e apaga `email_saida` e `idempotencia`; a API e o resto do
+  worker continuam sem `DELETE` em lugar nenhum. Uma chave vencida que o job ainda não apagou já
+  vale como comando novo. Atenção: os prazos são uma decisão de
   projeto registrada aqui, não uma exigência legal conferida.
-- **Limitação conhecida:** o cliente correspondente no Stripe (`cus_...`) mantém nome e e-mail.
-  Atenção: num ambiente real, a eliminação também precisa atualizar ou apagar o cliente no
-  gateway (chamada `customers.del` ou `customers.update`), o que fica como trabalho futuro.
+- **Limitações conhecidas:** a auditoria guarda o `sub` de quem agiu e o motivo livre do
+  reembolso (achado P6 da revisão de privacidade, em aberto). O Stripe guarda o histórico de
+  faturas com o e-mail da época; a anonimização do cliente não reescreve faturas já emitidas.
+  `manage-users` permite mais do que excluir (criar e alterar usuários); o Keycloak não tem um
+  papel mais estreito, e o segredo do cliente de serviço só existe no worker.
 
 ## O que fica de fora (escopo de portfólio)
 
 - Limite de requisições em memória: vale por instância. Com várias réplicas, trocar por Redis.
 - Sem rotação automática de `CHAVE_HASH_EMAIL` (trocar a chave apagaria o histórico de trial).
-- A tabela de idempotência não é limpa (o usuário da aplicação não tem `DELETE`); um job de
-  expiração com um papel próprio é o próximo passo natural.

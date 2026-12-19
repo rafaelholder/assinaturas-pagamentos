@@ -63,10 +63,14 @@ describe('contrato: adaptador contra o stripe-mock (API oficial em OpenAPI, sem 
     );
     expect(preco).toMatch(/^price_/);
     const cliente = await gateway.criarCliente(
-      { clienteId: 'c1', email: 'cliente@exemplo.test', nome: 'Cliente' },
+      { clienteId: 'c1', email: 'cliente@exemplo.test' },
       'cliente:contrato',
     );
     expect(cliente).toMatch(/^cus_/);
+    // LGPD: a anonimização na exclusão de conta usa parâmetros que a API aceita (vazio apaga).
+    await expect(
+      gateway.anonimizarCliente(cliente, 'anonimizado+c1@invalido.test', 'anonimizar:contrato'),
+    ).resolves.toBeUndefined();
     const sessao = await gateway.criarCheckout(
       {
         assinaturaId: '00000000-0000-7000-8000-000000000001',

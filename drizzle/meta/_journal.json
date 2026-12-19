@@ -29,6 +29,13 @@
       "when": 1797524683127,
       "tag": "0003_email_por_cliente_e_retencao",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797536666587,
+      "tag": "0004_eliminacao_externa_e_expiracao",
+      "breakpoints": true
     }
   ]
 }

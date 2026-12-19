@@ -251,6 +251,18 @@ export class MinhaContaController {
     return { itens: pagina.itens.map(faturaPublica), proximoCursor: pagina.proximoCursor };
   }
 
+  @Get('dados')
+  @Papeis('CLIENTE')
+  // Exportação inteira é mais cara que as outras leituras e não deve ficar em cache nenhum.
+  @Throttle({ padrao: { limit: 5, ttl: 60_000 } })
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({
+    summary: 'LGPD art. 18, II e V: exporta em JSON tudo o que o sistema guarda sobre o titular',
+  })
+  async meusDados(@UsuarioAtual() principal: Principal) {
+    return this.clientes.exportar(principal);
+  }
+
   @Delete()
   @Papeis('CLIENTE')
   @HttpCode(204)

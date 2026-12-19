@@ -66,7 +66,7 @@ Invoke-RestMethod http://localhost:3000/me/assinatura -Headers @{ Authorization 
 |---|---|
 | Catálogo | `GET /planos` (público) |
 | Checkout | `POST /assinaturas/checkout` (CLIENTE; devolve a URL do checkout hospedado) |
-| Minha conta | `GET /me/assinatura`, `POST /me/assinatura/plano`, `POST` e `DELETE /me/assinatura/cancelamento`, `GET /me/faturas`, `DELETE /me` (LGPD) |
+| Minha conta | `GET /me/assinatura`, `POST /me/assinatura/plano`, `POST` e `DELETE /me/assinatura/cancelamento`, `GET /me/faturas`, `GET /me/dados` e `DELETE /me` (LGPD) |
 | Consulta | `GET /assinaturas/{id}`, `GET /faturas/{id}` (com os pagamentos) |
 | Administração | `GET /admin/assinaturas`, `.../{id}/faturas`, `POST` e `GET /admin/pagamentos/{id}/reembolsos`, `GET /admin/divergencias`, `POST /admin/conciliacoes`, `GET /admin/auditoria` |
 | Webhook | `POST /webhooks/stripe` (público, autenticado pela assinatura `Stripe-Signature`) |
@@ -133,7 +133,7 @@ npm ci
 npm run verify    # formatação, lint, tipos e testes com cobertura (precisa do Docker)
 ```
 
-84 testes em 10 arquivos, contra um Postgres 18 real (Testcontainers; cada arquivo clona um banco
+91 testes em 11 arquivos, contra um Postgres 18 real (Testcontainers; cada arquivo clona um banco
 modelo já migrado) e com a aplicação conectada como o usuário sem privilégio:
 
 | Pasta | O que prova |
@@ -148,8 +148,9 @@ Cada teste de regra leva o número no nome (`RN-09: 10 reembolsos parciais paral
 mais que o pago`). A cobertura mínima de `dominio` e `aplicacao` é 80% de linhas e 75% de ramos;
 o `verify` falha abaixo disso.
 
-Contra o Compose: `scripts/smoke.ps1` (ou `smoke.sh`, que o CI usa) faz 22 verificações de ponta
-a ponta e pode ser repetido no mesmo ambiente.
+Contra o Compose: `scripts/smoke.ps1` (ou `smoke.sh`, que o CI usa) faz 27 verificações de ponta
+a ponta (inclusive a exportação dos dados e a exclusão de conta com um usuário descartável no
+Keycloak) e pode ser repetido no mesmo ambiente.
 
 ## Modo Stripe em teste
 
@@ -211,6 +212,8 @@ valor real nas variáveis do `.env` e senha fixa no realm.
 | `Cannot connect to the Docker daemon` | Docker Desktop desligado | Ligar o Docker Desktop e repetir |
 | `Bind for 127.0.0.1:3000 failed: port is already allocated` | Porta ocupada (3000, 8181, 8026 ou 12111) | Parar o outro processo ou mudar a porta no `docker-compose.yml` |
 | `migrate` termina com erro de senha | `.env` regenerado com o volume antigo | `docker compose down -v` e subir de novo |
+| `faltou KC_SEGREDO_ELIMINACAO no .env` | `.env` de antes da eliminação no Keycloak | Acrescentar `KC_SEGREDO_ELIMINACAO` com um valor aleatório de 32 caracteres (ou `./scripts/gerar-env.ps1 -Forcar`) e `docker compose down -v` |
+| Exclusão de conta não some do Keycloak (`eliminacao_externa` em `ERRO` com 401) | Realm importado antes do escopo `kc-admin-api` no cliente de serviço | `docker compose down -v` e subir de novo (o realm é reimportado) |
 | `faltou DB_RETENCAO_PASSWORD no .env` ou `role "pagamentos_retencao" does not exist` | `.env` e volume de antes do job de retenção | `./scripts/gerar-env.ps1 -Forcar`, `docker compose down -v` e subir de novo (os dados locais são sintéticos) |
 | A API não sobe e o log diz `Configuração inválida: X` | Variável `X` ausente ou fora do formato | Conferir com o `.env.example` (o log nunca mostra o valor) |
 | `Chave do Stripe em modo live (...) recusada` | Chave `sk_live_`/`rk_live_` no `.env` | Usar a chave de teste; live só com `AMBIENTE=producao` |

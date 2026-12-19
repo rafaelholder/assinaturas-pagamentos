@@ -70,10 +70,10 @@ export interface GatewayDePagamento {
     preco: { chave: string; nomeDoProduto: string; valorCentavos: Centavos },
     chaveIdempotencia: string,
   ): Promise<string>;
-  criarCliente(
-    cliente: { clienteId: string; email: string; nome: string },
-    chaveIdempotencia: string,
-  ): Promise<string>;
+  /** Minimização: só o e-mail (o recibo precisa dele); o nome não sai daqui. */
+  criarCliente(cliente: { clienteId: string; email: string }, chaveIdempotencia: string): Promise<string>;
+  /** Exclusão de conta: troca o e-mail por um anônimo e apaga o nome no gateway. */
+  anonimizarCliente(gatewayClienteId: string, emailAnonimo: string, chaveIdempotencia: string): Promise<void>;
   criarCheckout(
     pedido: {
       assinaturaId: string;
@@ -137,6 +137,14 @@ export interface VerificadorDeWebhook {
 }
 
 // ---------------------------------------------------------------- e-mail
+
+/**
+ * Provedor de identidade (Keycloak). Só o worker usa, com um cliente de serviço que tem apenas
+ * manage-users. Usuário que já não existe conta como excluído.
+ */
+export interface ProvedorDeIdentidade {
+  excluirUsuario(sujeito: string): Promise<void>;
+}
 
 export interface EnviadorDeEmail {
   enviar(mensagem: { para: string; assunto: string; texto: string }): Promise<void>;
@@ -261,9 +269,78 @@ export interface RepositorioDeIdempotencia {
     impressao: string;
     agora: Date;
     bloqueioAte: Date;
+    /** Chave criada antes disto está vencida e é reaproveitada como comando novo. */
+    validaDesde: Date;
   }): Promise<ReservaDeIdempotencia>;
   concluir(sujeito: string, chave: string, status: number, corpo: unknown): Promise<void>;
   liberar(sujeito: string, chave: string): Promise<void>;
+  /** Exclusão de conta: as chaves guardadas deixam de apontar para o sub original. */
+  trocarSujeito(sujeitoAtual: string, novoSujeito: string): Promise<void>;
+}
+
+export type DestinoDeEliminacao = 'GATEWAY' | 'IDENTIDADE';
+
+export interface EliminacaoPendente {
+  id: string;
+  clienteId: string | null;
+  destino: DestinoDeEliminacao;
+  referencia: string;
+  tentativas: number;
+}
+
+export interface RepositorioDeEliminacoes {
+  /** Não duplica: a mesma eliminação já aberta é ignorada. */
+  agendar(e: { clienteId: string | null; destino: DestinoDeEliminacao; referencia: string }): Promise<void>;
+  reivindicar(agora: Date, prazoAte: Date): Promise<EliminacaoPendente | null>;
+  /** Conclui e apaga a referência ao terceiro. */
+  concluir(id: string, agora: Date): Promise<void>;
+  reagendar(id: string, erro: string, proximaTentativa: Date | null): Promise<void>;
+}
+
+/** LGPD art. 18, II e V: tudo o que o sistema guarda sobre o titular, num formato legível. */
+export interface DadosDoTitular {
+  conta: { nome: string; email: string; criadoEm: Date } | null;
+  assinaturas: {
+    id: string;
+    plano: string;
+    estado: string;
+    comTrial: boolean;
+    trialAte: Date | null;
+    inicioDoPeriodo: Date | null;
+    fimDoPeriodo: Date | null;
+    criadoEm: Date;
+  }[];
+  faturas: {
+    id: string;
+    assinaturaId: string;
+    motivo: string;
+    valorCentavos: number;
+    valorPagoCentavos: number;
+    estado: string;
+    inicioDoPeriodo: Date;
+    fimDoPeriodo: Date;
+    criadoEm: Date;
+  }[];
+  pagamentos: {
+    id: string;
+    faturaId: string;
+    valorCentavos: number;
+    reembolsadoCentavos: number;
+    pagoEm: Date;
+  }[];
+  reembolsos: {
+    id: string;
+    pagamentoId: string;
+    valorCentavos: number;
+    motivo: string;
+    estado: string;
+    criadoEm: Date;
+  }[];
+  emails: { assunto: string; texto: string; estado: string; criadoEm: Date; enviadoEm: Date | null }[];
+}
+
+export interface RepositorioDoTitular {
+  dadosDoCliente(clienteId: string): Promise<Omit<DadosDoTitular, 'conta'>>;
 }
 
 export interface EmailPendente {
@@ -292,6 +369,7 @@ export interface RepositorioDeEmails {
  */
 export interface RetencaoDeDados {
   apagarEmailsAntigos(limites: { enviadosAntesDe: Date; errosAntesDe: Date }, lote: number): Promise<number>;
+  apagarIdempotenciaVencida(criadasAntesDe: Date, lote: number): Promise<number>;
 }
 
 export interface RegistroDeAuditoria {
@@ -337,6 +415,8 @@ export interface Repositorios {
   webhooks: RepositorioDeWebhooks;
   idempotencia: RepositorioDeIdempotencia;
   emails: RepositorioDeEmails;
+  eliminacoes: RepositorioDeEliminacoes;
+  titular: RepositorioDoTitular;
   auditoria: RepositorioDeAuditoria;
   divergencias: RepositorioDeDivergencias;
 }

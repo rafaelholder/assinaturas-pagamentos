@@ -33,6 +33,7 @@ flowchart TB
   mg -- pagamentos_owner --> pg
   wk -- relê estado --> sim
   wk -- SMTP --> mp
+  wk -- exclusão de usuário, cliente de serviço --> kc
   api -. JWKS .-> kc
 ```
 
@@ -131,7 +132,8 @@ erDiagram
 ```
 
 Tabelas de apoio sem relação: `webhook_evento` (caixa de entrada), `idempotencia`,
-`email_saida` (fila de e-mails) e `auditoria`.
+`email_saida` (fila de e-mails), `eliminacao_externa` (o que a exclusão de conta precisa apagar
+no Stripe e no Keycloak) e `auditoria`.
 
 | Decisão | Motivo |
 |---|---|
@@ -141,7 +143,7 @@ Tabelas de apoio sem relação: `webhook_evento` (caixa de entrada), `idempotenc
 | Índices parciais nas filas (`WHERE estado IN (...)`) | O índice tem só as linhas pendentes; não cresce com o histórico |
 | `versao` na assinatura | Trava otimista nas trocas de plano feitas pela API |
 | `ultimo_evento_em` na assinatura | RN-07: evento mais velho não muda o estado |
-| Papéis `pagamentos_owner` (migrações), `pagamentos_app` (sem DDL, sem `DELETE`) e `pagamentos_retencao` (só `SELECT` e `DELETE` em `email_saida`, usado pelo job de retenção) | Menor privilégio; timeouts por sessão; quem apaga dado é um papel separado que não faz mais nada |
+| Papéis `pagamentos_owner` (migrações), `pagamentos_app` (sem DDL, sem `DELETE`) e `pagamentos_retencao` (só `SELECT` e `DELETE` em `email_saida` e `idempotencia`, usado pelo job de retenção) | Menor privilégio; timeouts por sessão; quem apaga dado é um papel separado que não faz mais nada |
 
 ### Consultas quentes medidas
 

@@ -5,8 +5,10 @@
   Percorre o ciclo de vida inteiro pela API, como um cliente e a equipe fariam:
   checkout com trial, pagamento na página do checkout, fim do trial, upgrade, falha na renovação
   (carência e suspensão), reativação, reembolso pelo ADMIN, BOLA, webhook adulterado, e-mails no
-  Mailpit e cancelamento no fim do período. O cancelamento no fim deixa o ambiente pronto para
-  rodar de novo (na segunda vez o cliente já não tem direito a trial, RN-03).
+  Mailpit, cancelamento no fim do período, exportação dos dados (GET /me/dados) e exclusão de
+  conta com um usuário descartável (o worker exclui o usuário no Keycloak). O cancelamento no
+  fim e o usuário descartável deixam o ambiente pronto para rodar de novo (na segunda vez o
+  cliente já não tem direito a trial, RN-03).
   Para no primeiro passo que falhar, com código de saída 1.
 #>
 param(
@@ -134,5 +136,48 @@ Invoke-Simulador "/simulador/assinaturas/$sub/renovar"
 for ($i = 0; $i -lt 60 -and (Invoke-Api $cliente1 GET '/me/assinatura').Status -ne 404; $i++) { Start-Sleep -Milliseconds 500 }
 $fim = Invoke-Api $cliente1 GET "/assinaturas/$assinaturaId"
 Confirmar 'no fim do período a assinatura fica CANCELADA' ($fim.Corpo.estado -eq 'CANCELADA')
+
+# LGPD art. 18, II e V: exportação completa, sem cache.
+$dados = Invoke-WebRequest -Uri "$Api/me/dados" -Headers @{ Authorization = "Bearer $cliente1" } -SkipHttpErrorCheck
+$exportacao = $dados.Content | ConvertFrom-Json
+Confirmar 'exportação dos dados do cliente1 (GET /me/dados), sem cache' (
+  $dados.StatusCode -eq 200 -and $exportacao.conta.email -eq 'cliente1@exemplo.test' -and @($exportacao.faturas).Count -gt 0 -and
+  "$($dados.Headers['Cache-Control'])" -eq 'no-store')
+
+# LGPD art. 18, VI: exclusão de conta com um usuário descartável, criado agora no Keycloak (o
+# smoke continua repetível). O worker exclui o usuário com o cliente de serviço (manage-users).
+# O token do admin do realm master vale 60 s: pede um novo a cada uso.
+function Get-CabecalhoKc {
+  $t = (Invoke-RestMethod -Method Post -Uri "$Keycloak/realms/master/protocol/openid-connect/token" `
+      -ContentType 'application/x-www-form-urlencoded' `
+      -Body @{ grant_type = 'password'; client_id = 'admin-cli'; username = 'admin'; password = $ambiente['KC_ADMIN_PASSWORD'] }).access_token
+  @{ Authorization = "Bearer $t" }
+}
+$cabecalhoKc = Get-CabecalhoKc
+$usuario = "descartavel-$([guid]::NewGuid().ToString('N').Substring(0, 12))"
+$senha = "Smoke-$([guid]::NewGuid().ToString('N'))"
+$novo = @{
+  username = $usuario; email = "$usuario@exemplo.test"; firstName = 'Pessoa'; lastName = 'Descartavel'
+  enabled = $true; emailVerified = $true; credentials = @(@{ type = 'password'; value = $senha; temporary = $false })
+}
+Invoke-RestMethod -Method Post -Uri "$Keycloak/admin/realms/pagamentos/users" -Headers $cabecalhoKc -ContentType 'application/json' `
+  -Body (ConvertTo-Json $novo -Depth 4) | Out-Null
+$idKc = (Invoke-RestMethod -Uri "$Keycloak/admin/realms/pagamentos/users?username=$usuario&exact=true" -Headers $cabecalhoKc)[0].id
+$papel = Invoke-RestMethod -Uri "$Keycloak/admin/realms/pagamentos/roles/CLIENTE" -Headers $cabecalhoKc
+Invoke-RestMethod -Method Post -Uri "$Keycloak/admin/realms/pagamentos/users/$idKc/role-mappings/realm" -Headers $cabecalhoKc `
+  -ContentType 'application/json' -Body (ConvertTo-Json -InputObject @($papel) -Depth 4) | Out-Null
+function Get-TokenDescartavel {
+  Invoke-WebRequest -Method Post -Uri "$Keycloak/realms/pagamentos/protocol/openid-connect/token" -SkipHttpErrorCheck `
+    -ContentType 'application/x-www-form-urlencoded' `
+    -Body @{ grant_type = 'password'; client_id = 'pagamentos-cli-dev'; username = $usuario; password = $senha }
+}
+$descartavel = ((Get-TokenDescartavel).Content | ConvertFrom-Json).access_token
+$r = Invoke-Api $descartavel POST '/assinaturas/checkout' @{ precoId = $basico }
+Confirmar 'usuário descartável abre um checkout (cliente criado no gateway)' ($r.Status -eq 201)
+Confirmar 'exclusão de conta (DELETE /me): 204' ((Invoke-Api $descartavel DELETE '/me').Status -eq 204)
+for ($i = 0; $i -lt 60 -and (Get-TokenDescartavel).StatusCode -eq 200; $i++) { Start-Sleep -Milliseconds 500 }
+Confirmar 'o worker excluiu o usuário no Keycloak (login recusado)' ((Get-TokenDescartavel).StatusCode -ne 200)
+$busca = Invoke-WebRequest -Uri "$Keycloak/admin/realms/pagamentos/users?username=$usuario&exact=true" -Headers (Get-CabecalhoKc)
+Confirmar 'o usuário não existe mais na API de administração' ($busca.StatusCode -eq 200 -and $busca.Content.Trim() -eq '[]')
 
 Write-Host 'Teste de fumaça concluído.' -ForegroundColor Green

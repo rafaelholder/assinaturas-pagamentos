@@ -123,4 +123,45 @@ for _ in $(seq 60); do [[ $(api "$CLIENTE1" GET /me/assinatura) == 404 ]] && bre
 api "$CLIENTE1" GET "/assinaturas/$ASSINATURA" >/dev/null
 confirmar 'no fim do período a assinatura fica CANCELADA' '[[ $(corpo .estado) == CANCELADA ]]'
 
+# LGPD art. 18, II e V: exportação completa, sem cache.
+st=$(curl -sS -D "$tmp/cabecalhos" -o "$tmp/corpo" -w '%{http_code}' -H "Authorization: Bearer $CLIENTE1" "$API/me/dados")
+confirmar 'exportação dos dados do cliente1 (GET /me/dados), sem cache' \
+  '[[ $st == 200 && $(corpo .conta.email) == cliente1@exemplo.test && $(corpo ".faturas | length") -gt 0 ]] && grep -qi "^cache-control: no-store" "$tmp/cabecalhos"'
+
+# LGPD art. 18, VI: exclusão de conta com um usuário descartável, criado agora no Keycloak (o
+# smoke continua repetível). O worker exclui o usuário com o cliente de serviço (manage-users).
+# O token do admin do realm master vale 60 s: pede um novo a cada uso.
+admin_kc() {
+  curl -fsS "$KC/realms/master/protocol/openid-connect/token" \
+    --data-urlencode grant_type=password --data-urlencode client_id=admin-cli \
+    --data-urlencode username=admin --data-urlencode "password=$(env_ KC_ADMIN_PASSWORD)" | jq -r .access_token
+}
+ADMIN_KC=$(admin_kc)
+USUARIO="descartavel-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
+SENHA="Smoke-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+jq -n --arg u "$USUARIO" --arg s "$SENHA" '{username: $u, email: ($u + "@exemplo.test"), firstName: "Pessoa",
+  lastName: "Descartavel", enabled: true, emailVerified: true,
+  credentials: [{type: "password", value: $s, temporary: false}]}' >"$tmp/usuario"
+curl -fsS -o /dev/null -H "Authorization: Bearer $ADMIN_KC" -H 'Content-Type: application/json' \
+  --data @"$tmp/usuario" "$KC/admin/realms/pagamentos/users"
+ID_KC=$(curl -fsS -H "Authorization: Bearer $ADMIN_KC" "$KC/admin/realms/pagamentos/users?username=$USUARIO&exact=true" | jq -r '.[0].id')
+curl -fsS -H "Authorization: Bearer $ADMIN_KC" "$KC/admin/realms/pagamentos/roles/CLIENTE" | jq '[.]' >"$tmp/papel"
+curl -fsS -o /dev/null -H "Authorization: Bearer $ADMIN_KC" -H 'Content-Type: application/json' \
+  --data @"$tmp/papel" "$KC/admin/realms/pagamentos/users/$ID_KC/role-mappings/realm"
+token_descartavel() {
+  curl -sS -o "$tmp/token" -w '%{http_code}' "$KC/realms/pagamentos/protocol/openid-connect/token" \
+    --data-urlencode grant_type=password --data-urlencode client_id=pagamentos-cli-dev \
+    --data-urlencode "username=$USUARIO" --data-urlencode "password=$SENHA"
+}
+token_descartavel >/dev/null
+DESCARTAVEL=$(jq -r .access_token "$tmp/token")
+st=$(api "$DESCARTAVEL" POST /assinaturas/checkout "{\"precoId\":\"$BASICO\"}")
+confirmar 'usuário descartável abre um checkout (cliente criado no gateway)' '[[ $st == 201 ]]'
+st=$(api "$DESCARTAVEL" DELETE /me)
+confirmar 'exclusão de conta (DELETE /me): 204' '[[ $st == 204 ]]'
+for _ in $(seq 60); do [[ $(token_descartavel) != 200 ]] && break; sleep 0.5; done
+confirmar 'o worker excluiu o usuário no Keycloak (login recusado)' '[[ $(token_descartavel) != 200 ]]'
+confirmar 'o usuário não existe mais na API de administração' \
+  '[[ $(curl -fsS -H "Authorization: Bearer $(admin_kc)" "$KC/admin/realms/pagamentos/users?username=$USUARIO&exact=true" | jq length) == 0 ]]'
+
 echo 'Teste de fumaça concluído.'

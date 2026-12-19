@@ -11,6 +11,7 @@ import { ServicoDeAssinaturas } from '../aplicacao/servicos/assinaturas.js';
 import { ServicoDeCheckout } from '../aplicacao/servicos/checkout.js';
 import { ServicoDeClientes } from '../aplicacao/servicos/clientes.js';
 import { ServicoDeConsultas } from '../aplicacao/servicos/consultas.js';
+import { ServicoDeEliminacaoExterna } from '../aplicacao/servicos/eliminacao-externa.js';
 import { ServicoDeFaturas } from '../aplicacao/servicos/faturas.js';
 import { ServicoDeIdempotencia } from '../aplicacao/servicos/idempotencia.js';
 import { ServicoDeCarencia, ServicoDeConciliacao, ServicoDeEmails } from '../aplicacao/servicos/jobs.js';
@@ -20,12 +21,14 @@ import { ServicoDeWebhooks } from '../aplicacao/servicos/webhooks.js';
 import type {
   EnviadorDeEmail,
   GatewayDePagamento,
+  ProvedorDeIdentidade,
   Relogio,
   UnidadeDeTrabalho,
   VerificadorDeWebhook,
 } from '../aplicacao/portas.js';
 import type { Configuracao } from '../config/configuracao.js';
 import { EnviadorSmtp } from './email/enviador-smtp.js';
+import { IdentidadeKeycloak, identidadeNaoConfigurada } from './identidade/keycloak.js';
 import { GatewayStripe } from './gateway/gateway-stripe.js';
 import { VerificadorStripe } from './gateway/verificador-webhook.js';
 import { UnidadeDeTrabalhoPg, criarBanco, criarPool } from './persistencia/banco.js';
@@ -40,6 +43,7 @@ export const T = {
   GATEWAY: Symbol('GATEWAY'),
   VERIFICADOR_WEBHOOK: Symbol('VERIFICADOR_WEBHOOK'),
   ENVIADOR_EMAIL: Symbol('ENVIADOR_EMAIL'),
+  IDENTIDADE: Symbol('IDENTIDADE'),
 } as const;
 
 const relogioDoSistema: Relogio = { agora: () => new Date() };
@@ -91,6 +95,19 @@ export class NucleoModule implements OnApplicationShutdown {
         {
           provide: T.VERIFICADOR_WEBHOOK,
           useFactory: () => new VerificadorStripe(config.STRIPE_WEBHOOK_SECRET),
+        },
+        {
+          provide: T.IDENTIDADE,
+          useFactory: () =>
+            config.KC_ADMIN_URL && config.KC_SEGREDO_ELIMINACAO
+              ? new IdentidadeKeycloak({
+                  urlBase: config.KC_ADMIN_URL,
+                  realm: config.KC_REALM,
+                  clienteId: config.KC_ELIMINACAO_CLIENTE,
+                  segredo: config.KC_SEGREDO_ELIMINACAO,
+                  timeoutMs: 10_000,
+                })
+              : identidadeNaoConfigurada,
         },
         {
           provide: T.ENVIADOR_EMAIL,
@@ -151,6 +168,12 @@ export class NucleoModule implements OnApplicationShutdown {
           (u: UnidadeDeTrabalho, g: GatewayDePagamento, r: Relogio) => new ServicoDeConciliacao(u, g, r),
         ),
         servico(
+          ServicoDeEliminacaoExterna,
+          [T.UOW, T.GATEWAY, T.IDENTIDADE, T.RELOGIO],
+          (u: UnidadeDeTrabalho, g: GatewayDePagamento, i: ProvedorDeIdentidade, r: Relogio) =>
+            new ServicoDeEliminacaoExterna(u, g, i, r),
+        ),
+        servico(
           ServicoDeEmails,
           [T.UOW, T.ENVIADOR_EMAIL, T.RELOGIO],
           (u: UnidadeDeTrabalho, e: EnviadorDeEmail, r: Relogio) => new ServicoDeEmails(u, e, r),
@@ -175,6 +198,7 @@ export class NucleoModule implements OnApplicationShutdown {
         ServicoDeCarencia,
         ServicoDeConciliacao,
         ServicoDeEmails,
+        ServicoDeEliminacaoExterna,
       ],
     };
   }

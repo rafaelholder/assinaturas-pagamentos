@@ -12,7 +12,9 @@ import type {
   Reembolso,
 } from '../../aplicacao/modelos.js';
 import type {
+  DestinoDeEliminacao,
   Divergencia,
+  EliminacaoPendente,
   EmailPendente,
   EventoDoGateway,
   EventoRegistrado,
@@ -23,7 +25,7 @@ import type {
   TipoDeEvento,
 } from '../../aplicacao/portas.js';
 import * as s from './schema.js';
-import { destinatarioAnonimo } from '../../dominio/retencao.js';
+import { destinatarioAnonimo, sujeitoAnonimo } from '../../dominio/retencao.js';
 
 export type Banco = NodePgDatabase<typeof s>;
 export type Transacao = Parameters<Parameters<Banco['transaction']>[0]>[0];
@@ -139,7 +141,7 @@ export function repositoriosDa(tx: Transacao): Repositorios {
             nome: 'Cliente anonimizado',
             email: destinatarioAnonimo(id),
             // Novo login com a mesma conta cria outro cliente, sem religar ao histórico.
-            sujeito: `anonimizado:${id}`,
+            sujeito: sujeitoAnonimo(id),
             anonimizadoEm: agora,
           })
           .where(eq(s.cliente.id, id));
@@ -517,10 +519,24 @@ export function repositoriosDa(tx: Transacao): Repositorios {
     },
 
     idempotencia: {
-      async reservar({ sujeito, chave, impressao, agora, bloqueioAte }): Promise<ReservaDeIdempotencia> {
+      async reservar({
+        sujeito,
+        chave,
+        impressao,
+        agora,
+        bloqueioAte,
+        validaDesde,
+      }): Promise<ReservaDeIdempotencia> {
         const inseridas = await tx
           .insert(s.idempotencia)
-          .values({ sujeito, chave, impressao, estado: 'EM_ANDAMENTO', bloqueadoAte: bloqueioAte })
+          .values({
+            sujeito,
+            chave,
+            impressao,
+            estado: 'EM_ANDAMENTO',
+            bloqueadoAte: bloqueioAte,
+            criadoEm: agora,
+          })
           .onConflictDoNothing()
           .returning({ chave: s.idempotencia.chave });
         if (inseridas.length > 0) return { situacao: 'NOVA' };
@@ -530,6 +546,21 @@ export function repositoriosDa(tx: Transacao): Repositorios {
           .where(and(eq(s.idempotencia.sujeito, sujeito), eq(s.idempotencia.chave, chave)))
           .for('update');
         if (!atual) return { situacao: 'EM_ANDAMENTO' };
+        // Vencida (24 h) e ainda não apagada pelo job de retenção: vale como chave nova.
+        if (atual.criadoEm.getTime() < validaDesde.getTime()) {
+          await tx
+            .update(s.idempotencia)
+            .set({
+              impressao,
+              estado: 'EM_ANDAMENTO',
+              bloqueadoAte: bloqueioAte,
+              statusHttp: null,
+              resposta: null,
+              criadoEm: agora,
+            })
+            .where(and(eq(s.idempotencia.sujeito, sujeito), eq(s.idempotencia.chave, chave)));
+          return { situacao: 'NOVA' };
+        }
         if (atual.impressao !== impressao) return { situacao: 'DIVERGENTE' };
         if (atual.estado === 'CONCLUIDA') {
           return { situacao: 'CONCLUIDA', status: atual.statusHttp ?? 200, corpo: atual.resposta };
@@ -554,6 +585,149 @@ export function repositoriosDa(tx: Transacao): Repositorios {
           .update(s.idempotencia)
           .set({ estado: 'LIBERADA' })
           .where(and(eq(s.idempotencia.sujeito, sujeito), eq(s.idempotencia.chave, chave)));
+      },
+      async trocarSujeito(sujeitoAtual, novoSujeito) {
+        await tx
+          .update(s.idempotencia)
+          .set({ sujeito: novoSujeito })
+          .where(eq(s.idempotencia.sujeito, sujeitoAtual));
+      },
+    },
+
+    eliminacoes: {
+      async agendar(e) {
+        await tx
+          .insert(s.eliminacaoExterna)
+          .values(e)
+          .onConflictDoNothing({
+            target: [s.eliminacaoExterna.destino, s.eliminacaoExterna.referencia],
+            where: sql`${s.eliminacaoExterna.estado} in ('PENDENTE', 'EXECUTANDO')`,
+          });
+      },
+      async reivindicar(agora, prazoAte): Promise<EliminacaoPendente | null> {
+        const proxima = tx
+          .select({ id: s.eliminacaoExterna.id })
+          .from(s.eliminacaoExterna)
+          .where(
+            and(
+              inArray(s.eliminacaoExterna.estado, ['PENDENTE', 'EXECUTANDO']),
+              sql`${s.eliminacaoExterna.disponivelEm} <= ${agora}`,
+            ),
+          )
+          .orderBy(asc(s.eliminacaoExterna.disponivelEm))
+          .limit(1)
+          .for('update', { skipLocked: true });
+        const [linha] = await tx
+          .update(s.eliminacaoExterna)
+          .set({
+            estado: 'EXECUTANDO',
+            disponivelEm: prazoAte,
+            tentativas: sql`${s.eliminacaoExterna.tentativas} + 1`,
+          })
+          .where(inArray(s.eliminacaoExterna.id, proxima))
+          .returning();
+        if (!linha?.referencia) return null;
+        return {
+          id: linha.id,
+          clienteId: linha.clienteId,
+          destino: linha.destino as DestinoDeEliminacao,
+          referencia: linha.referencia,
+          tentativas: linha.tentativas,
+        };
+      },
+      async concluir(id, agora) {
+        await tx
+          .update(s.eliminacaoExterna)
+          .set({ estado: 'CONCLUIDA', referencia: null, erro: null, concluidoEm: agora })
+          .where(eq(s.eliminacaoExterna.id, id));
+      },
+      async reagendar(id, erro, proximaTentativa) {
+        await tx
+          .update(s.eliminacaoExterna)
+          .set(
+            proximaTentativa
+              ? { estado: 'PENDENTE', erro, disponivelEm: proximaTentativa }
+              : { estado: 'ERRO', erro },
+          )
+          .where(eq(s.eliminacaoExterna.id, id));
+      },
+    },
+
+    titular: {
+      async dadosDoCliente(clienteId) {
+        const assinaturas = await tx
+          .select({
+            id: s.assinatura.id,
+            plano: s.plano.codigo,
+            estado: s.assinatura.estado,
+            comTrial: s.assinatura.comTrial,
+            trialAte: s.assinatura.trialAte,
+            inicioDoPeriodo: s.assinatura.inicioDoPeriodo,
+            fimDoPeriodo: s.assinatura.fimDoPeriodo,
+            criadoEm: s.assinatura.criadoEm,
+          })
+          .from(s.assinatura)
+          .innerJoin(s.preco, eq(s.preco.id, s.assinatura.precoId))
+          .innerJoin(s.plano, eq(s.plano.id, s.preco.planoId))
+          .where(eq(s.assinatura.clienteId, clienteId))
+          .orderBy(asc(s.assinatura.criadoEm));
+        const faturas = await tx
+          .select({
+            id: s.fatura.id,
+            assinaturaId: s.fatura.assinaturaId,
+            motivo: s.fatura.motivo,
+            valorCentavos: s.fatura.valorCentavos,
+            valorPagoCentavos: s.fatura.valorPagoCentavos,
+            estado: s.fatura.estado,
+            inicioDoPeriodo: s.fatura.inicioDoPeriodo,
+            fimDoPeriodo: s.fatura.fimDoPeriodo,
+            criadoEm: s.fatura.criadoEm,
+          })
+          .from(s.fatura)
+          .innerJoin(s.assinatura, eq(s.assinatura.id, s.fatura.assinaturaId))
+          .where(eq(s.assinatura.clienteId, clienteId))
+          .orderBy(asc(s.fatura.criadoEm));
+        const pagamentos = await tx
+          .select({
+            id: s.pagamento.id,
+            faturaId: s.pagamento.faturaId,
+            valorCentavos: s.pagamento.valorCentavos,
+            reembolsadoCentavos: s.pagamento.reembolsadoCentavos,
+            pagoEm: s.pagamento.pagoEm,
+          })
+          .from(s.pagamento)
+          .innerJoin(s.fatura, eq(s.fatura.id, s.pagamento.faturaId))
+          .innerJoin(s.assinatura, eq(s.assinatura.id, s.fatura.assinaturaId))
+          .where(eq(s.assinatura.clienteId, clienteId))
+          .orderBy(asc(s.pagamento.pagoEm));
+        // Quem pediu o reembolso (sub de alguém da equipe) é dado de terceiro: não sai.
+        const reembolsos = await tx
+          .select({
+            id: s.reembolso.id,
+            pagamentoId: s.reembolso.pagamentoId,
+            valorCentavos: s.reembolso.valorCentavos,
+            motivo: s.reembolso.motivo,
+            estado: s.reembolso.estado,
+            criadoEm: s.reembolso.criadoEm,
+          })
+          .from(s.reembolso)
+          .innerJoin(s.pagamento, eq(s.pagamento.id, s.reembolso.pagamentoId))
+          .innerJoin(s.fatura, eq(s.fatura.id, s.pagamento.faturaId))
+          .innerJoin(s.assinatura, eq(s.assinatura.id, s.fatura.assinaturaId))
+          .where(eq(s.assinatura.clienteId, clienteId))
+          .orderBy(asc(s.reembolso.criadoEm));
+        const emails = await tx
+          .select({
+            assunto: s.emailSaida.assunto,
+            texto: s.emailSaida.texto,
+            estado: s.emailSaida.estado,
+            criadoEm: s.emailSaida.criadoEm,
+            enviadoEm: s.emailSaida.enviadoEm,
+          })
+          .from(s.emailSaida)
+          .where(eq(s.emailSaida.clienteId, clienteId))
+          .orderBy(asc(s.emailSaida.criadoEm));
+        return { assinaturas, faturas, pagamentos, reembolsos, emails };
       },
     },
 

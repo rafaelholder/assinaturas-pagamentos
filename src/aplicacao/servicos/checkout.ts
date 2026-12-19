@@ -90,10 +90,7 @@ export class ServicoDeCheckout {
     let gatewayClienteId = cliente.gatewayClienteId;
     if (!gatewayClienteId) {
       const criado = await noGateway(() =>
-        this.gateway.criarCliente(
-          { clienteId: cliente.id, email: cliente.email, nome: cliente.nome },
-          `cliente:${cliente.id}`,
-        ),
+        this.gateway.criarCliente({ clienteId: cliente.id, email: cliente.email }, `cliente:${cliente.id}`),
       );
       await this.uow.executar((r) => r.clientes.definirGatewayId(cliente.id, criado));
       gatewayClienteId = criado;

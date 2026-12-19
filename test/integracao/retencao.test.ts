@@ -1,16 +1,19 @@
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ServicoDeIdempotencia } from '../../src/aplicacao/servicos/idempotencia.js';
 import { ServicoDeRetencao } from '../../src/aplicacao/servicos/retencao.js';
 import { criarBanco, criarPool } from '../../src/adaptadores/persistencia/banco.js';
 import { RetencaoPg } from '../../src/adaptadores/persistencia/retencao.js';
 import {
   DIAS_DE_RETENCAO_EMAIL_COM_ERRO,
   DIAS_DE_RETENCAO_EMAIL_ENVIADO,
+  HORAS_DE_VALIDADE_IDEMPOTENCIA,
 } from '../../src/dominio/retencao.js';
 import { criarBancoDeTeste, type BancoDeTeste } from '../apoio/banco.js';
 
 const AGORA = new Date('2026-12-17T12:00:00Z');
 const diasAtras = (dias: number) => new Date(AGORA.getTime() - dias * 86_400_000);
+const horasAtras = (horas: number) => new Date(AGORA.getTime() - horas * 3_600_000);
 
 let b: BancoDeTeste;
 let poolDeRetencao: pg.Pool;
@@ -66,7 +69,45 @@ describe('retenção da fila de e-mails (LGPD art. 16)', () => {
     expect(restantes.map((r) => r.assunto)).toEqual(['enviado-no-prazo', 'erro-no-prazo', 'pendente-antigo']);
   });
 
-  it('o papel de retenção só lê e apaga a fila de e-mails', async () => {
+  it(`RN-10: chave de idempotência com mais de ${HORAS_DE_VALIDADE_IDEMPOTENCIA} h é apagada`, async () => {
+    const validade = HORAS_DE_VALIDADE_IDEMPOTENCIA;
+    for (const [chave, criada] of [
+      ['vencida-a', horasAtras(validade + 1)],
+      ['vencida-b', horasAtras(validade * 10)],
+      ['valida', horasAtras(validade - 1)],
+    ] as const) {
+      await b.consultar(
+        `insert into idempotencia (sujeito, chave, impressao, estado, bloqueado_ate, criado_em)
+         values ('sub-retencao', $1, 'x', 'CONCLUIDA', $2, $2)`,
+        [chave, criada],
+      );
+    }
+    const servico = new ServicoDeRetencao(new RetencaoPg(criarBanco(poolDeRetencao)), { agora: () => AGORA });
+    expect(await servico.apagarLote()).toBe(false);
+    const restantes = await b.consultar<{ chave: string }>('select chave from idempotencia order by chave');
+    expect(restantes.map((r) => r.chave)).toEqual(['valida']);
+  });
+
+  it('RN-10: reenvio com uma chave vencida (ainda não apagada) é comando novo', async () => {
+    let agora = AGORA;
+    const servico = new ServicoDeIdempotencia(b.uow, { agora: () => agora });
+    let execucoes = 0;
+    const comando = () => {
+      execucoes++;
+      return Promise.resolve({ status: 201, corpo: { execucao: execucoes } });
+    };
+    const primeira = await servico.executar('sub-reenvio', 'chave-de-reenvio', 'impressao', comando);
+    const repetida = await servico.executar('sub-reenvio', 'chave-de-reenvio', 'impressao', comando);
+    expect(repetida).toEqual({ ...primeira, repetida: true });
+    expect(execucoes).toBe(1);
+
+    agora = new Date(AGORA.getTime() + (HORAS_DE_VALIDADE_IDEMPOTENCIA + 1) * 3_600_000);
+    // Depois de vencer, até um pedido diferente com o mesmo valor de chave é aceito.
+    const nova = await servico.executar('sub-reenvio', 'chave-de-reenvio', 'outra-impressao', comando);
+    expect(nova).toEqual({ status: 201, corpo: { execucao: 2 }, repetida: false });
+  });
+
+  it('o papel de retenção só lê e apaga a fila de e-mails e a idempotência', async () => {
     const cliente = new pg.Client({ connectionString: b.urlRetencao });
     await cliente.connect();
     try {
@@ -82,6 +123,8 @@ describe('retenção da fila de e-mails (LGPD art. 16)', () => {
         ),
       ).rejects.toThrow(negado);
       await expect(cliente.query('create table invasora (id int)')).rejects.toThrow(negado);
+      await expect(cliente.query('delete from eliminacao_externa')).rejects.toThrow(negado);
+      await expect(cliente.query('delete from idempotencia where false')).resolves.toBeDefined();
     } finally {
       await cliente.end();
     }

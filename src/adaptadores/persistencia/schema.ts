@@ -269,6 +269,45 @@ export const idempotencia = pgTable(
   (t) => [
     primaryKey({ columns: [t.sujeito, t.chave] }),
     check('idempotencia_estado_valido', sql`${t.estado} in ('EM_ANDAMENTO', 'CONCLUIDA', 'LIBERADA')`),
+    // Expiração em 24 h (job de retenção).
+    index('idempotencia_retencao').on(t.criadoEm),
+  ],
+);
+
+// Eliminação nos terceiros (LGPD art. 18, VI): a exclusão de conta grava aqui, na mesma transação,
+// o que precisa sair do Stripe e do Keycloak; o worker executa fora da transação, com retentativa.
+// "referencia" é o id no terceiro (cus_..., sub do Keycloak) e é apagada ao concluir.
+export const eliminacaoExterna = pgTable(
+  'eliminacao_externa',
+  {
+    id: id(),
+    clienteId: uuid().references(() => cliente.id),
+    destino: text().notNull(),
+    referencia: text(),
+    estado: text().notNull().default('PENDENTE'),
+    tentativas: integer().notNull().default(0),
+    disponivelEm: instante().notNull().defaultNow(),
+    erro: text(),
+    criadoEm: criadoEm(),
+    concluidoEm: instante(),
+  },
+  (t) => [
+    check('eliminacao_externa_destino_valido', sql`${t.destino} in ('GATEWAY', 'IDENTIDADE')`),
+    check(
+      'eliminacao_externa_estado_valido',
+      sql`${t.estado} in ('PENDENTE', 'EXECUTANDO', 'CONCLUIDA', 'ERRO')`,
+    ),
+    check(
+      'eliminacao_externa_referencia_ate_concluir',
+      sql`${t.estado} = 'CONCLUIDA' or ${t.referencia} is not null`,
+    ),
+    index('eliminacao_externa_fila')
+      .on(t.disponivelEm)
+      .where(sql`${t.estado} in ('PENDENTE', 'EXECUTANDO')`),
+    // Um pedido repetido de exclusão não agenda a mesma eliminação duas vezes.
+    uniqueIndex('eliminacao_externa_uma_aberta')
+      .on(t.destino, t.referencia)
+      .where(sql`${t.estado} in ('PENDENTE', 'EXECUTANDO')`),
   ],
 );
 

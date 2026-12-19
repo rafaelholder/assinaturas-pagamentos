@@ -96,6 +96,8 @@ services:
       KC_SENHA_CLIENTE2: ${KC_SENHA_CLIENTE2:?faltou KC_SENHA_CLIENTE2 no .env}
       KC_SENHA_SUPORTE: ${KC_SENHA_SUPORTE:?faltou KC_SENHA_SUPORTE no .env}
       KC_SENHA_ADMIN: ${KC_SENHA_ADMIN:?faltou KC_SENHA_ADMIN no .env}
+      # Segredo do cliente de serviço que o worker usa para excluir usuários (LGPD).
+      KC_SEGREDO_ELIMINACAO: ${KC_SEGREDO_ELIMINACAO:?faltou KC_SEGREDO_ELIMINACAO no .env}
     volumes:
       - ./docker/keycloak/realm-pagamentos.json:/opt/keycloak/data/import/realm-pagamentos.json:ro
     ports:
@@ -169,6 +171,9 @@ services:
       <<: *ambiente-da-aplicacao
       # Só o worker recebe o papel de retenção (lê e apaga a fila de e-mails, nada mais).
       DB_URL_RETENCAO: postgres://pagamentos_retencao:${DB_RETENCAO_PASSWORD}@postgres:5432/pagamentos
+      # Exclusão do usuário no Keycloak quando o cliente exclui a conta (cliente de serviço, manage-users).
+      KC_ADMIN_URL: http://keycloak:8080
+      KC_SEGREDO_ELIMINACAO: ${KC_SEGREDO_ELIMINACAO:?faltou KC_SEGREDO_ELIMINACAO no .env}
     healthcheck: *saude-node
     depends_on:
       app:

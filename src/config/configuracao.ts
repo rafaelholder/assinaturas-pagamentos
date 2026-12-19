@@ -30,6 +30,12 @@ const esquema = z.object({
 
   CHAVE_HASH_EMAIL: z.string().min(32),
 
+  /** Só o worker: exclusão do usuário no Keycloak quando o cliente exclui a conta (LGPD). */
+  KC_ADMIN_URL: z.url().optional(),
+  KC_REALM: z.string().min(1).default('pagamentos'),
+  KC_ELIMINACAO_CLIENTE: z.string().min(1).default('pagamentos-eliminacao'),
+  KC_SEGREDO_ELIMINACAO: z.string().min(16).optional(),
+
   SMTP_HOST: z.string().default('localhost'),
   SMTP_PORTA: z.coerce.number().int().default(1025),
   EMAIL_REMETENTE: z.string().default('Assinaturas <nao-responda@assinaturas.test>'),
