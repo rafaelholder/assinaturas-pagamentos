@@ -186,7 +186,7 @@ services:
   stripe-cli:
     <<: *endurecido
     profiles: [stripe]
-    image: stripe/stripe-cli:v1.56.4@sha256:b00156813544c55b305ce8d9abb071ecfac936262910fcb80d6208d312b387a0
+    image: stripe/stripe-cli:v1.57.0@sha256:06cd14c5758daa6f7b5155b911a8d7b6c0499d069fdad5f3a05a6e4d11779585
     cap_drop: [ALL]
     command:
       - listen
