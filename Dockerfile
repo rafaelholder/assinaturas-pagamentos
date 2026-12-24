@@ -3,7 +3,7 @@
 # (dist/migrar.js). O simulador do gateway (dist/simulador/main.js) também sai daqui, só para
 # desenvolvimento e CI. Imagens base fixadas por digest (o Dependabot propõe as atualizações).
 
-FROM node:26-alpine@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3 AS build
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS build
 WORKDIR /src
 COPY package.json package-lock.json .npmrc ./
 # Scripts de instalação desligados: nenhuma dependência de produção precisa deles.
@@ -13,7 +13,7 @@ COPY src/ src/
 RUN npm run build \
  && npm prune --omit=dev --ignore-scripts
 
-FROM node:26-alpine@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
 # Mesma lição do projeto de estoque: a imagem oficial pode atrasar uma correção do Alpine.
 # Em execução só o node é necessário: npm, npx, corepack e yarn saem da imagem (em 17/12/2026 o
 # Trivy achou 22 CVEs HIGH no tar embutido no npm da imagem base). O Trivy no CI confere.
